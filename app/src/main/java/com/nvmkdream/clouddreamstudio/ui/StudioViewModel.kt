@@ -372,12 +372,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 MediaSaver.savePhotoToGallery(getApplication(), file)
             }
-            _ui.update {
+            _ui.update { cur ->
                 res.fold(
                     onSuccess = {
-                        it.copy(toastMessage = if (type == MediaType.VIDEO) "Saved to Movies/CloudDreamStudio" else "Saved to Pictures/CloudDreamStudio")
+                        cur.copy(toastMessage = if (type == MediaType.VIDEO) "Saved to Movies/CloudDreamStudio" else "Saved to Pictures/CloudDreamStudio")
                     },
-                    onFailure = { e -> it.copy(toastMessage = "Save failed: ${e.message}") }
+                    onFailure = { e -> cur.copy(toastMessage = "Save failed: ${e.message}") }
                 )
             }
         }
