@@ -1,0 +1,390 @@
+package com.nvmkdream.clouddreamstudio.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.nvmkdream.clouddreamstudio.data.AspectPreset
+import com.nvmkdream.clouddreamstudio.data.CloudEngine
+import com.nvmkdream.clouddreamstudio.data.ComfyUiClient
+import com.nvmkdream.clouddreamstudio.data.GeneratedItem
+import com.nvmkdream.clouddreamstudio.data.GradioSpaceClient
+import com.nvmkdream.clouddreamstudio.data.HfPhotoModel
+import com.nvmkdream.clouddreamstudio.data.HfVideoModel
+import com.nvmkdream.clouddreamstudio.data.MediaType
+import com.nvmkdream.clouddreamstudio.data.PhotoMode
+import com.nvmkdream.clouddreamstudio.data.SettingsStore
+import com.nvmkdream.clouddreamstudio.util.MediaSaver
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+
+enum class StudioTab { PHOTO, VIDEO, GALLERY, SETTINGS }
+
+data class StudioUiState(
+    val activeTab: StudioTab = StudioTab.PHOTO,
+    val engine: CloudEngine = CloudEngine.HF_ZEROGPU,
+    val photoMode: PhotoMode = PhotoMode.TEXT_TO_PHOTO,
+    val hfPhotoModel: HfPhotoModel = HfPhotoModel.Z_IMAGE_TURBO,
+    val hfVideoModel: HfVideoModel = HfVideoModel.WAN_22_LIGHTNING,
+    val aspect: AspectPreset = AspectPreset.PORTRAIT_3_4,
+    val prompt: String = "",
+    val negativePrompt: String = "blurry, deformed hands, extra fingers, plastic skin, watermark, low quality",
+    val steps: Int = 8,
+    val seedInput: String = "",
+    val denoise: Float = 0.60f,
+    val img2ImgSourcePath: String? = null,
+    val isGeneratingPhoto: Boolean = false,
+    val photoStatus: String = "",
+    val latestPhotoPath: String? = null,
+    val videoSourcePath: String? = null,
+    val motionPrompt: String = "natural gentle smile, soft breeze moving hair and saree pallu, cinematic DSLR depth of field, smooth natural motion",
+    val videoDuration: Float = 3.5f,
+    val isGeneratingVideo: Boolean = false,
+    val videoStatus: String = "",
+    val latestVideoPath: String? = null,
+    val hfTokenInput: String = "",
+    val hfTokenStatus: String = "",
+    val testingHf: Boolean = false,
+    val comfyUrlInput: String = "",
+    val comfyStatus: String = "",
+    val testingComfy: Boolean = false,
+    val history: List<GeneratedItem> = emptyList(),
+    val toastMessage: String? = null
+)
+
+class StudioViewModel(application: Application) : AndroidViewModel(application) {
+    private val store = SettingsStore(application)
+    private val gradio = GradioSpaceClient()
+    private val comfy = ComfyUiClient()
+
+    private val _ui = MutableStateFlow(
+        StudioUiState(
+            engine = store.preferredEngine,
+            hfTokenInput = store.hfToken,
+            comfyUrlInput = store.comfyUrl,
+            history = store.loadHistory()
+        )
+    )
+    val ui: StateFlow<StudioUiState> = _ui.asStateFlow()
+
+    fun selectTab(tab: StudioTab) = _ui.update { it.copy(activeTab = tab) }
+    fun clearToast() = _ui.update { it.copy(toastMessage = null) }
+
+    fun setEngine(engine: CloudEngine) {
+        store.preferredEngine = engine
+        _ui.update { it.copy(engine = engine) }
+    }
+
+    fun setPhotoMode(mode: PhotoMode) {
+        _ui.update {
+            val nextModel = if (mode == PhotoMode.PHOTO_TO_PHOTO) {
+                HfPhotoModel.FLUX_KONTEXT_EDIT
+            } else if (it.hfPhotoModel == HfPhotoModel.FLUX_KONTEXT_EDIT) {
+                HfPhotoModel.Z_IMAGE_TURBO
+            } else {
+                it.hfPhotoModel
+            }
+            it.copy(photoMode = mode, hfPhotoModel = nextModel, steps = nextModel.defaultSteps)
+        }
+    }
+
+    fun setHfPhotoModel(model: HfPhotoModel) {
+        _ui.update {
+            it.copy(
+                hfPhotoModel = model,
+                photoMode = if (model.isImg2Img) PhotoMode.PHOTO_TO_PHOTO else PhotoMode.TEXT_TO_PHOTO,
+                steps = model.defaultSteps
+            )
+        }
+    }
+
+    fun setHfVideoModel(model: HfVideoModel) = _ui.update { it.copy(hfVideoModel = model) }
+    fun setAspect(aspect: AspectPreset) = _ui.update { it.copy(aspect = aspect) }
+    fun setPrompt(text: String) = _ui.update { it.copy(prompt = text) }
+    fun setNegativePrompt(text: String) = _ui.update { it.copy(negativePrompt = text) }
+    fun setSteps(steps: Int) = _ui.update { it.copy(steps = steps) }
+    fun setSeedInput(seed: String) = _ui.update { it.copy(seedInput = seed.filter { ch -> ch.isDigit() }) }
+    fun setDenoise(d: Float) = _ui.update { it.copy(denoise = d) }
+    fun setMotionPrompt(text: String) = _ui.update { it.copy(motionPrompt = text) }
+    fun setVideoDuration(sec: Float) = _ui.update { it.copy(videoDuration = sec) }
+    fun setHfTokenInput(t: String) = _ui.update { it.copy(hfTokenInput = t) }
+    fun setComfyUrlInput(u: String) = _ui.update { it.copy(comfyUrlInput = u) }
+
+    fun appendStyleTag(tag: String) {
+        _ui.update {
+            val cur = it.prompt.trim()
+            if (cur.contains(tag, ignoreCase = true)) it
+            else it.copy(prompt = if (cur.isEmpty()) tag else "$cur, $tag")
+        }
+    }
+
+    fun setImg2ImgUri(uri: Uri) {
+        val file = MediaSaver.copyUriToCacheFile(getApplication(), uri, "img2img_${System.currentTimeMillis()}.jpg")
+        if (file != null) {
+            _ui.update { it.copy(img2ImgSourcePath = file.absolutePath, photoMode = PhotoMode.PHOTO_TO_PHOTO) }
+        }
+    }
+
+    fun setVideoSourceUri(uri: Uri) {
+        val file = MediaSaver.copyUriToCacheFile(getApplication(), uri, "vid_src_${System.currentTimeMillis()}.jpg")
+        if (file != null) {
+            _ui.update { it.copy(videoSourcePath = file.absolutePath) }
+        }
+    }
+
+    fun sendPhotoToImg2Img(path: String) {
+        _ui.update {
+            it.copy(
+                activeTab = StudioTab.PHOTO,
+                photoMode = PhotoMode.PHOTO_TO_PHOTO,
+                hfPhotoModel = HfPhotoModel.FLUX_KONTEXT_EDIT,
+                steps = HfPhotoModel.FLUX_KONTEXT_EDIT.defaultSteps,
+                img2ImgSourcePath = path
+            )
+        }
+    }
+
+    fun sendPhotoToVideo(path: String) {
+        _ui.update {
+            it.copy(
+                activeTab = StudioTab.VIDEO,
+                videoSourcePath = path
+            )
+        }
+    }
+
+    fun handleDeepLinkUrl(comfyUrl: String) {
+        val clean = comfyUrl.trim().trimEnd('/')
+        if (!clean.startsWith("http")) return
+        store.comfyUrl = clean
+        store.preferredEngine = CloudEngine.COMFY_CLOUD
+        _ui.update {
+            it.copy(
+                comfyUrlInput = clean,
+                engine = CloudEngine.COMFY_CLOUD,
+                toastMessage = "ComfyUI Cloud URL auto-connected!"
+            )
+        }
+        testComfyConnection()
+    }
+
+    fun saveAndTestHfToken() {
+        val token = _ui.value.hfTokenInput.trim()
+        store.hfToken = token
+        if (token.isBlank()) {
+            _ui.update { it.copy(hfTokenStatus = "Token cleared", toastMessage = "HF Token cleared") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(testingHf = true, hfTokenStatus = "Testing...") }
+            val res = gradio.verifyHfToken(token)
+            _ui.update {
+                res.fold(
+                    onSuccess = { info -> it.copy(testingHf = false, hfTokenStatus = "OK: $info", toastMessage = "HF Connected: $info") },
+                    onFailure = { e -> it.copy(testingHf = false, hfTokenStatus = "Error: ${e.message}") }
+                )
+            }
+        }
+    }
+
+    fun saveAndTestComfyUrl() {
+        val url = _ui.value.comfyUrlInput.trim().trimEnd('/')
+        store.comfyUrl = url
+        testComfyConnection()
+    }
+
+    private fun testComfyConnection() {
+        val url = store.comfyUrl
+        if (url.isBlank()) {
+            _ui.update { it.copy(comfyStatus = "Enter Kaggle/Colab URL first") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(testingComfy = true, comfyStatus = "Pinging Cloud GPU...") }
+            val res = comfy.testConnection(url)
+            _ui.update {
+                res.fold(
+                    onSuccess = { info -> it.copy(testingComfy = false, comfyStatus = "Online: $info", toastMessage = "GPU Connected: $info") },
+                    onFailure = { e -> it.copy(testingComfy = false, comfyStatus = "Offline: ${e.message}") }
+                )
+            }
+        }
+    }
+
+    fun generatePhoto() {
+        val st = _ui.value
+        val prompt = st.prompt.trim()
+        if (prompt.isBlank()) {
+            _ui.update { it.copy(toastMessage = "முதலில் Prompt எழுதுங்க!") }
+            return
+        }
+        if (st.photoMode == PhotoMode.PHOTO_TO_PHOTO && st.img2ImgSourcePath == null) {
+            _ui.update { it.copy(toastMessage = "Photo → Photo mode-க்கு ஒரு Photo select பண்ணுங்க!") }
+            return
+        }
+        if (st.engine == CloudEngine.COMFY_CLOUD && store.comfyUrl.isBlank()) {
+            _ui.update { it.copy(toastMessage = "Settings-ல் Kaggle/Colab ComfyUI URL போடுங்க!", activeTab = StudioTab.SETTINGS) }
+            return
+        }
+
+        val seed = st.seedInput.toLongOrNull() ?: -1L
+        val outFile = store.newOutputFile("photo", "png")
+
+        viewModelScope.launch {
+            _ui.update { it.copy(isGeneratingPhoto = true, photoStatus = "Starting Cloud GPU...") }
+            val res = if (st.engine == CloudEngine.COMFY_CLOUD) {
+                comfy.generatePhoto(
+                    baseUrl = store.comfyUrl,
+                    prompt = prompt,
+                    negativePrompt = st.negativePrompt,
+                    sourceImage = if (st.photoMode == PhotoMode.PHOTO_TO_PHOTO) st.img2ImgSourcePath?.let(::File) else null,
+                    denoise = st.denoise,
+                    width = st.aspect.width,
+                    height = st.aspect.height,
+                    steps = st.steps,
+                    seed = seed,
+                    outFile = outFile,
+                    onStatus = { msg -> _ui.update { it.copy(photoStatus = msg) } }
+                )
+            } else {
+                if (st.photoMode == PhotoMode.PHOTO_TO_PHOTO) {
+                    gradio.generatePhotoToPhoto(
+                        sourceImage = File(st.img2ImgSourcePath!!),
+                        prompt = prompt,
+                        steps = st.steps,
+                        seed = seed,
+                        hfToken = store.hfToken,
+                        outFile = outFile,
+                        onStatus = { msg -> _ui.update { it.copy(photoStatus = msg) } }
+                    )
+                } else {
+                    gradio.generateTextToPhoto(
+                        model = st.hfPhotoModel,
+                        prompt = prompt,
+                        aspect = st.aspect,
+                        steps = st.steps,
+                        seed = seed,
+                        hfToken = store.hfToken,
+                        outFile = outFile,
+                        onStatus = { msg -> _ui.update { it.copy(photoStatus = msg) } }
+                    )
+                }
+            }
+
+            _ui.update { cur ->
+                res.fold(
+                    onSuccess = { saved ->
+                        val modelLabel = if (cur.engine == CloudEngine.COMFY_CLOUD) "ComfyUI Cloud" else cur.hfPhotoModel.displayName
+                        val updatedHistory = store.addHistory(
+                            GeneratedItem(
+                                id = UUID.randomUUID().toString(),
+                                type = MediaType.PHOTO,
+                                filePath = saved.absolutePath,
+                                prompt = prompt,
+                                modelName = modelLabel,
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                        cur.copy(
+                            isGeneratingPhoto = false,
+                            photoStatus = "Done!",
+                            latestPhotoPath = saved.absolutePath,
+                            history = updatedHistory
+                        )
+                    },
+                    onFailure = { e ->
+                        cur.copy(
+                            isGeneratingPhoto = false,
+                            photoStatus = "",
+                            toastMessage = e.message ?: "Generation failed"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun generateVideo() {
+        val st = _ui.value
+        val srcPath = st.videoSourcePath ?: st.latestPhotoPath
+        if (srcPath == null || !File(srcPath).exists()) {
+            _ui.update { it.copy(toastMessage = "முதலில் ஒரு Photo select பண்ணுங்க!") }
+            return
+        }
+        val motion = st.motionPrompt.trim().ifBlank { "smooth natural motion, realistic subtle smile" }
+        val outFile = store.newOutputFile("video", "mp4")
+
+        viewModelScope.launch {
+            _ui.update { it.copy(isGeneratingVideo = true, videoStatus = "Starting Video Cloud GPU...") }
+            val res = gradio.generatePhotoToVideo(
+                model = st.hfVideoModel,
+                sourceImage = File(srcPath),
+                motionPrompt = motion,
+                negativePrompt = st.negativePrompt,
+                durationSeconds = st.videoDuration,
+                hfToken = store.hfToken,
+                outFile = outFile,
+                onStatus = { msg -> _ui.update { it.copy(videoStatus = msg) } }
+            )
+
+            _ui.update { cur ->
+                res.fold(
+                    onSuccess = { saved ->
+                        val updatedHistory = store.addHistory(
+                            GeneratedItem(
+                                id = UUID.randomUUID().toString(),
+                                type = MediaType.VIDEO,
+                                filePath = saved.absolutePath,
+                                prompt = motion,
+                                modelName = cur.hfVideoModel.displayName,
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                        cur.copy(
+                            isGeneratingVideo = false,
+                            videoStatus = "Video Ready!",
+                            latestVideoPath = saved.absolutePath,
+                            history = updatedHistory
+                        )
+                    },
+                    onFailure = { e ->
+                        cur.copy(
+                            isGeneratingVideo = false,
+                            videoStatus = "",
+                            toastMessage = e.message ?: "Video generation failed"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun saveToPhoneGallery(itemPath: String, type: MediaType) {
+        viewModelScope.launch {
+            val file = File(itemPath)
+            val res = if (type == MediaType.VIDEO) {
+                MediaSaver.saveVideoToGallery(getApplication(), file)
+            } else {
+                MediaSaver.savePhotoToGallery(getApplication(), file)
+            }
+            _ui.update {
+                res.fold(
+                    onSuccess = {
+                        it.copy(toastMessage = if (type == MediaType.VIDEO) "Saved to Movies/CloudDreamStudio" else "Saved to Pictures/CloudDreamStudio")
+                    },
+                    onFailure = { e -> it.copy(toastMessage = "Save failed: ${e.message}") }
+                )
+            }
+        }
+    }
+
+    fun deleteHistoryItem(id: String) {
+        val updated = store.deleteHistory(id)
+        _ui.update { it.copy(history = updated, toastMessage = "Deleted") }
+    }
+}

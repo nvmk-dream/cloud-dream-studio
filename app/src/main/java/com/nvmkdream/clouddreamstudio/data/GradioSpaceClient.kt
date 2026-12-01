@@ -1,0 +1,369 @@
+package com.nvmkdream.clouddreamstudio.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class GradioSpaceClient {
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(240, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun verifyHfToken(token: String): Result<String> = withContext(Dispatchers.IO) {
+        if (token.isBlank()) return@withContext Result.failure(IllegalArgumentException("HF Token empty"))
+        val req = Request.Builder()
+            .url("https://huggingface.co/api/whoami-v2")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        runCatching {
+            client.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throw IOException("Invalid HF Token (HTTP ${res.statusCodeCompat(res.code)})")
+                val json = JSONObject(body)
+                val name = json.optString("name", "User")
+                val isPro = json.optBoolean("isPro", false)
+                "$name (${if (isPro) "PRO" else "Free ZeroGPU"})"
+            }
+        }
+    }
+
+    suspend fun generateTextToPhoto(
+        model: HfPhotoModel,
+        prompt: String,
+        aspect: AspectPreset,
+        steps: Int,
+        seed: Long,
+        hfToken: String,
+        outFile: File,
+        onStatus: (String) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val randomSeed = seed < 0
+            val actualSeed = if (randomSeed) (1000..99999999).random().toLong() else seed
+            val dataArray = when (model) {
+                HfPhotoModel.Z_IMAGE_TURBO -> JSONArray().apply {
+                    put(prompt)
+                    put(aspect.zImageEnum)
+                    put(actualSeed)
+                    put(steps.coerceIn(4, 16))
+                    put(3.0)
+                    put(randomSeed)
+                    put(JSONArray())
+                }
+                HfPhotoModel.FLUX_KREA_DEV -> JSONArray().apply {
+                    put(prompt)
+                    put(actualSeed)
+                    put(randomSeed)
+                    put(aspect.width)
+                    put(aspect.height)
+                    put(4.5)
+                    put(steps.coerceIn(8, 35))
+                }
+                HfPhotoModel.FLUX_DEV, HfPhotoModel.FLUX_KONTEXT_EDIT -> JSONArray().apply {
+                    put(prompt)
+                    put(actualSeed)
+                    put(randomSeed)
+                    put(aspect.width)
+                    put(aspect.height)
+                    put(3.5)
+                    put(steps.coerceIn(8, 35))
+                }
+            }
+
+            callGradioAndDownload(
+                spaceHost = model.spaceHost,
+                endpoint = model.endpoint,
+                dataArray = dataArray,
+                hfToken = hfToken,
+                outFile = outFile,
+                expectVideo = false,
+                onStatus = onStatus
+            )
+        }
+    }
+
+    suspend fun generatePhotoToPhoto(
+        sourceImage: File,
+        prompt: String,
+        steps: Int,
+        seed: Long,
+        hfToken: String,
+        outFile: File,
+        onStatus: (String) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            onStatus("Uploading source photo to ZeroGPU...")
+            val uploadedPath = uploadFile(
+                spaceHost = HfPhotoModel.FLUX_KONTEXT_EDIT.spaceHost,
+                file = sourceImage,
+                mimeType = "image/jpeg",
+                hfToken = hfToken
+            )
+            val fileObj = JSONObject().apply {
+                put("path", uploadedPath)
+                put("meta", JSONObject().put("_type", "gradio.FileData"))
+            }
+            val randomSeed = seed < 0
+            val actualSeed = if (randomSeed) (1000..99999999).random().toLong() else seed
+            val dataArray = JSONArray().apply {
+                put(fileObj)
+                put(prompt)
+                put(actualSeed)
+                put(randomSeed)
+                put(2.5)
+                put(steps.coerceIn(10, 35))
+            }
+            callGradioAndDownload(
+                spaceHost = HfPhotoModel.FLUX_KONTEXT_EDIT.spaceHost,
+                endpoint = HfPhotoModel.FLUX_KONTEXT_EDIT.endpoint,
+                dataArray = dataArray,
+                hfToken = hfToken,
+                outFile = outFile,
+                expectVideo = false,
+                onStatus = onStatus
+            )
+        }
+    }
+
+    suspend fun generatePhotoToVideo(
+        model: HfVideoModel,
+        sourceImage: File,
+        motionPrompt: String,
+        negativePrompt: String,
+        durationSeconds: Float,
+        hfToken: String,
+        outFile: File,
+        onStatus: (String) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            onStatus("Uploading photo to ${model.displayName}...")
+            val uploadedPath = uploadFile(
+                spaceHost = model.spaceHost,
+                file = sourceImage,
+                mimeType = "image/jpeg",
+                hfToken = hfToken
+            )
+            val fileObj = JSONObject().apply {
+                put("path", uploadedPath)
+                put("meta", JSONObject().put("_type", "gradio.FileData"))
+            }
+            val randomSeed = (1000..9999999).random()
+            val dataArray = when (model) {
+                HfVideoModel.WAN_22_LIGHTNING -> JSONArray().apply {
+                    put(fileObj)
+                    put(JSONObject.NULL)
+                    put(motionPrompt)
+                    put(4)
+                    put(negativePrompt)
+                    put(durationSeconds.toDouble().coerceIn(2.0, 5.0))
+                    put(1.0)
+                    put(1.0)
+                    put(randomSeed)
+                    put(true)
+                    put(5)
+                    put("UniPCMultistep")
+                    put(3.0)
+                    put("16")
+                    put(false)
+                    put(true)
+                }
+                HfVideoModel.LTX_DISTILLED -> JSONArray().apply {
+                    put(motionPrompt)
+                    put(negativePrompt)
+                    put(fileObj)
+                    put(JSONObject.NULL)
+                    put(512)
+                    put(704)
+                    put("image-to-video")
+                    put(durationSeconds.toInt().coerceIn(2, 5))
+                    put(9)
+                    put(randomSeed)
+                    put(true)
+                    put(1.0)
+                    put(true)
+                }
+            }
+
+            callGradioAndDownload(
+                spaceHost = model.spaceHost,
+                endpoint = model.endpoint,
+                dataArray = dataArray,
+                hfToken = hfToken,
+                outFile = outFile,
+                expectVideo = true,
+                onStatus = onStatus
+            )
+        }
+    }
+
+    private fun uploadFile(spaceHost: String, file: File, mimeType: String, hfToken: String): String {
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("files", file.name, file.asRequestBody(mimeType.toMediaType()))
+            .build()
+
+        val req = Request.Builder()
+            .url("$spaceHost/gradio_api/upload")
+            .applyAuth(hfToken)
+            .post(body)
+            .build()
+
+        client.newCall(req).execute().use { res ->
+            val txt = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw IOException("Upload failed (${res.code}): ${txt.take(180)}")
+            }
+            val arr = JSONArray(txt)
+            if (arr.length() == 0) throw IOException("Empty upload path")
+            return arr.getString(0)
+        }
+    }
+
+    private fun callGradioAndDownload(
+        spaceHost: String,
+        endpoint: String,
+        dataArray: JSONArray,
+        hfToken: String,
+        outFile: File,
+        expectVideo: Boolean,
+        onStatus: (String) -> Unit
+    ): File {
+        onStatus("Submitting job to Cloud GPU...")
+        val payload = JSONObject().put("data", dataArray).toString()
+        val callReq = Request.Builder()
+            .url("$spaceHost/gradio_api/call/$endpoint")
+            .applyAuth(hfToken)
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+
+        val eventId = client.newCall(callReq).execute().use { res ->
+            val txt = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw IOException("Cloud Space error (${res.code}): ${parseErrorHint(txt)}")
+            }
+            JSONObject(txt).optString("event_id").takeIf { it.isNotBlank() }
+                ?: throw IOException("Missing event_id from Space")
+        }
+
+        onStatus("Queued on ZeroGPU A10G...")
+        val sseReq = Request.Builder()
+            .url("$spaceHost/gradio_api/call/$endpoint/$eventId")
+            .applyAuth(hfToken)
+            .header("Accept", "text/event-stream")
+            .get()
+            .build()
+
+        var resultDataLine: String? = null
+        client.newCall(sseReq).execute().use { res ->
+            if (!res.isSuccessful) {
+                val errBody = res.body?.string().orEmpty()
+                throw IOException("Stream error (${res.code}): ${parseErrorHint(errBody)}")
+            }
+            val source = res.body?.source() ?: throw IOException("Empty SSE stream")
+            var currentEvent = ""
+            while (!source.exhausted()) {
+                val line = source.readUtf8Line() ?: break
+                when {
+                    line.startsWith("event:") -> {
+                        currentEvent = line.removePrefix("event:").trim()
+                        if (currentEvent == "generating") {
+                            onStatus("Cloud GPU generating...")
+                        } else if (currentEvent == "heartbeat") {
+                            onStatus("Cloud GPU still processing...")
+                        }
+                    }
+                    line.startsWith("data:") -> {
+                        val data = line.removePrefix("data:").trim()
+                        if (currentEvent == "complete") {
+                            resultDataLine = data
+                            break
+                        } else if (currentEvent == "error") {
+                            throw IOException(friendlyZeroGpuError(data))
+                        }
+                    }
+                }
+            }
+        }
+
+        val rawJson = resultDataLine ?: throw IOException("Cloud GPU closed without output")
+        val mediaUrl = extractMediaUrl(JSONArray(rawJson), spaceHost, expectVideo)
+            ?: throw IOException("No downloadable media URL in output")
+
+        onStatus("Downloading output...")
+        val dlReq = Request.Builder().url(mediaUrl).applyAuth(hfToken).get().build()
+        client.newCall(dlReq).execute().use { res ->
+            if (!res.isSuccessful) throw IOException("Download failed (${res.code})")
+            val bytes = res.body?.bytes() ?: throw IOException("Empty output bytes")
+            outFile.parentFile?.mkdirs()
+            outFile.writeBytes(bytes)
+        }
+        return outFile
+    }
+
+    private fun extractMediaUrl(node: Any?, spaceHost: String, expectVideo: Boolean): String? {
+        when (node) {
+            is JSONObject -> {
+                if (expectVideo && node.has("video")) {
+                    extractMediaUrl(node.opt("video"), spaceHost, true)?.let { return it }
+                }
+                if (!expectVideo && node.has("image")) {
+                    extractMediaUrl(node.opt("image"), spaceHost, false)?.let { return it }
+                }
+                val url = node.optString("url")
+                if (url.startsWith("http")) return url
+                val path = node.optString("path")
+                if (path.isNotBlank() && (path.endsWith(".png", true) || path.endsWith(".jpg", true) ||
+                        path.endsWith(".webp", true) || path.endsWith(".mp4", true))
+                ) {
+                    return "$spaceHost/gradio_api/file=$path"
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    extractMediaUrl(node.opt(keys.next()), spaceHost, expectVideo)?.let { return it }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    extractMediaUrl(node.opt(i), spaceHost, expectVideo)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun friendlyZeroGpuError(raw: String): String {
+        val lower = raw.lowercase()
+        return when {
+            "quota" in lower || "exceeded" in lower || "gpu" in lower && "limit" in lower ->
+                "Free ZeroGPU daily quota முடிந்தது! Settings-ல் Kaggle/Colab ComfyUI URL அல்லது நாளை retry பண்ணுங்க."
+            "nsfw" in lower || "safety" in lower || "moderation" in lower ->
+                "Public Space filter தடுத்தது — Settings-ல் Free Kaggle/Colab ComfyUI URL mode use பண்ணினால் 100% uncensored வரும்."
+            else -> "Cloud Space Error: ${raw.take(200)}"
+        }
+    }
+
+    private fun parseErrorHint(raw: String): String =
+        runCatching { JSONObject(raw).optString("detail").ifBlank { raw } }
+            .getOrDefault(raw)
+            .take(160)
+
+    private fun Request.Builder.applyAuth(hfToken: String): Request.Builder =
+        if (hfToken.isNotBlank()) header("Authorization", "Bearer $hfToken") else this
+
+    private fun okhttp3.Response.statusCodeCompat(c: Int) = c
+}
