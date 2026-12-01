@@ -6,3 +6,4 @@ release-apk/
 *.jks
 local.properties
 .idea/
+!app/release.keystore

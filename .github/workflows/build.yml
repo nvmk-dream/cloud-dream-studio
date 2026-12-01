@@ -12,6 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     steps:
       - uses: actions/checkout@v4
 
@@ -27,26 +28,29 @@ jobs:
           "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Generate Release Keystore
+      - name: Ensure Release Keystore
         run: |
-          keytool -genkeypair -v \
-            -keystore app/release.keystore \
-            -alias clouddream \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "${{ secrets.KEYSTORE_PASS || 'CloudDream2026!' }}" \
-            -keypass "${{ secrets.KEYSTORE_PASS || 'CloudDream2026!' }}" \
-            -dname "CN=CloudDreamStudio, O=NvmkDream, C=IN"
+          if [ ! -f app/release.keystore ]; then
+            keytool -genkeypair -noprompt -v \
+              -keystore app/release.keystore \
+              -alias clouddream \
+              -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 10000 \
+              -storepass "${{ secrets.KEYSTORE_PASS || 'CloudDream2026!' }}" \
+              -keypass "${{ secrets.KEYSTORE_PASS || 'CloudDream2026!' }}" \
+              -dname "CN=CloudDreamStudio, O=NvmkDream, C=IN"
+          fi
 
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build Release APK
         run: ./gradlew --no-daemon assembleRelease
 
-      - name: Stage Release APK
+      - name: Stage and Verify Release APK
         run: |
           mkdir -p release-apk
           APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           test -n "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
           cp "$APK" "release-apk/cloud-dream-studio-v1.0.${{ github.run_number }}.apk"
 
       - name: Upload Artifact
@@ -62,6 +66,7 @@ jobs:
           name: Cloud Dream Studio v1.0.${{ github.run_number }}
           body: |
             Standalone Free Cloud GPU Photo & Video Generator Android App (HF ZeroGPU + Kaggle/Colab ComfyUI).
+            Signed with persistent v1+v2+v3 release key and arm64-v8a legacy jniLibs packaging.
           files: release-apk/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
