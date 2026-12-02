@@ -32,7 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldColors
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,7 +55,7 @@ import com.nvmkdream.clouddreamstudio.data.PromptChip
 import com.nvmkdream.clouddreamstudio.data.PromptPresets
 
 @Composable
-fun glassTextFieldColors(): OutlinedTextFieldColors = OutlinedTextFieldDefaults.colors(
+fun glassTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = GlassInputBg,
     unfocusedContainerColor = GlassInputBg,
     focusedBorderColor = CyanAccent,
