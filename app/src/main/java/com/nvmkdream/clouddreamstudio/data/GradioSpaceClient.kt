@@ -12,11 +12,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 class GradioSpaceClient {
-
     private val client = OkHttpClient.Builder()
+        .dns(CloudDns)
         .connectTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(240, TimeUnit.SECONDS)
@@ -32,7 +33,7 @@ class GradioSpaceClient {
         runCatching {
             client.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) throw IOException("Invalid HF Token (HTTP ${res.statusCodeCompat(res.code)})")
+                if (!res.isSuccessful) throw IOException("Invalid HF Token (HTTP ${res.code})")
                 val json = JSONObject(body)
                 val name = json.optString("name", "User")
                 val isPro = json.optBoolean("isPro", false)
@@ -50,10 +51,12 @@ class GradioSpaceClient {
         hfToken: String,
         outFile: File,
         onStatus: (String) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            val randomSeed = seed < 0
-            val actualSeed = if (randomSeed) (1000..99999999).random().toLong() else seed
+    ): Result<GenerationOutput> = withContext(Dispatchers.IO) {
+        val startedMs = System.currentTimeMillis()
+        val randomSeed = seed < 0
+        val actualSeed = if (randomSeed) (1000..99999999).random().toLong() else seed
+        val host = runCatching { URI(model.spaceHost).host.orEmpty() }.getOrDefault(model.spaceHost)
+        try {
             val dataArray = when (model) {
                 HfPhotoModel.Z_IMAGE_TURBO -> JSONArray().apply {
                     put(prompt)
@@ -84,7 +87,7 @@ class GradioSpaceClient {
                 }
             }
 
-            callGradioAndDownload(
+            val saved = callGradioAndDownload(
                 spaceHost = model.spaceHost,
                 endpoint = model.endpoint,
                 dataArray = dataArray,
@@ -93,6 +96,26 @@ class GradioSpaceClient {
                 expectVideo = false,
                 onStatus = onStatus
             )
+            val elapsed = System.currentTimeMillis() - startedMs
+            val log = buildString {
+                appendLine("[HF ZEROGPU • TEXT2IMG]")
+                appendLine("GPU: HuggingFace ZeroGPU A10G/H200")
+                appendLine("Model: ${model.displayName} ($host/${model.endpoint})")
+                appendLine("Params: ${aspect.width}x${aspect.height} steps=$steps seed=$actualSeed | DNS=${CloudDns.describeHost(host)}")
+                appendLine("Size: ${saved.length() / 1024} KB")
+                append("Time: $elapsed ms")
+            }
+            Result.success(GenerationOutput(file = saved, telemetryLog = log))
+        } catch (t: Throwable) {
+            val elapsed = System.currentTimeMillis() - startedMs
+            val errLog = buildString {
+                appendLine("[HF ZEROGPU • ERROR]")
+                appendLine("Model: ${model.displayName} ($host/${model.endpoint})")
+                appendLine("DNS: ${CloudDns.describeHost(host)} | Auth: ${if (hfToken.isNotBlank()) "HF Token" else "Anonymous"}")
+                appendLine("Error: ${t.javaClass.simpleName}: ${t.message}")
+                append("Time: $elapsed ms")
+            }
+            Result.failure(TelemetryException(t.message ?: "HF Space failed", errLog, t))
         }
     }
 
@@ -104,11 +127,16 @@ class GradioSpaceClient {
         hfToken: String,
         outFile: File,
         onStatus: (String) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+    ): Result<GenerationOutput> = withContext(Dispatchers.IO) {
+        val startedMs = System.currentTimeMillis()
+        val model = HfPhotoModel.FLUX_KONTEXT_EDIT
+        val host = runCatching { URI(model.spaceHost).host.orEmpty() }.getOrDefault(model.spaceHost)
+        val randomSeed = seed < 0
+        val actualSeed = if (randomSeed) (1000..99999999).random().toLong() else seed
+        try {
             onStatus("Uploading source photo to ZeroGPU...")
             val uploadedPath = uploadFile(
-                spaceHost = HfPhotoModel.FLUX_KONTEXT_EDIT.spaceHost,
+                spaceHost = model.spaceHost,
                 file = sourceImage,
                 mimeType = "image/jpeg",
                 hfToken = hfToken
@@ -117,8 +145,6 @@ class GradioSpaceClient {
                 put("path", uploadedPath)
                 put("meta", JSONObject().put("_type", "gradio.FileData"))
             }
-            val randomSeed = seed < 0
-            val actualSeed = if (randomSeed) (1000..99999999).random().toLong() else seed
             val dataArray = JSONArray().apply {
                 put(fileObj)
                 put(prompt)
@@ -127,15 +153,34 @@ class GradioSpaceClient {
                 put(2.5)
                 put(steps.coerceIn(10, 35))
             }
-            callGradioAndDownload(
-                spaceHost = HfPhotoModel.FLUX_KONTEXT_EDIT.spaceHost,
-                endpoint = HfPhotoModel.FLUX_KONTEXT_EDIT.endpoint,
+            val saved = callGradioAndDownload(
+                spaceHost = model.spaceHost,
+                endpoint = model.endpoint,
                 dataArray = dataArray,
                 hfToken = hfToken,
                 outFile = outFile,
                 expectVideo = false,
                 onStatus = onStatus
             )
+            val elapsed = System.currentTimeMillis() - startedMs
+            val log = buildString {
+                appendLine("[HF ZEROGPU • IMG2IMG]")
+                appendLine("GPU: HuggingFace ZeroGPU A10G/H200")
+                appendLine("Model: ${model.displayName} ($host/${model.endpoint})")
+                appendLine("Params: steps=$steps seed=$actualSeed | DNS=${CloudDns.describeHost(host)}")
+                appendLine("Size: ${saved.length() / 1024} KB")
+                append("Time: $elapsed ms")
+            }
+            Result.success(GenerationOutput(file = saved, telemetryLog = log))
+        } catch (t: Throwable) {
+            val elapsed = System.currentTimeMillis() - startedMs
+            val errLog = buildString {
+                appendLine("[HF ZEROGPU IMG2IMG • ERROR]")
+                appendLine("Model: ${model.displayName} ($host/${model.endpoint})")
+                appendLine("Error: ${t.javaClass.simpleName}: ${t.message}")
+                append("Time: $elapsed ms")
+            }
+            Result.failure(TelemetryException(t.message ?: "Img2Img failed", errLog, t))
         }
     }
 
@@ -148,8 +193,11 @@ class GradioSpaceClient {
         hfToken: String,
         outFile: File,
         onStatus: (String) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+    ): Result<GenerationOutput> = withContext(Dispatchers.IO) {
+        val startedMs = System.currentTimeMillis()
+        val host = runCatching { URI(model.spaceHost).host.orEmpty() }.getOrDefault(model.spaceHost)
+        val randomSeed = (1000..9999999).random()
+        try {
             onStatus("Uploading photo to ${model.displayName}...")
             val uploadedPath = uploadFile(
                 spaceHost = model.spaceHost,
@@ -161,7 +209,6 @@ class GradioSpaceClient {
                 put("path", uploadedPath)
                 put("meta", JSONObject().put("_type", "gradio.FileData"))
             }
-            val randomSeed = (1000..9999999).random()
             val dataArray = when (model) {
                 HfVideoModel.WAN_22_LIGHTNING -> JSONArray().apply {
                     put(fileObj)
@@ -198,7 +245,7 @@ class GradioSpaceClient {
                 }
             }
 
-            callGradioAndDownload(
+            val saved = callGradioAndDownload(
                 spaceHost = model.spaceHost,
                 endpoint = model.endpoint,
                 dataArray = dataArray,
@@ -207,6 +254,26 @@ class GradioSpaceClient {
                 expectVideo = true,
                 onStatus = onStatus
             )
+            val elapsed = System.currentTimeMillis() - startedMs
+            val log = buildString {
+                appendLine("[HF ZEROGPU • VIDEO MP4]")
+                appendLine("GPU: HuggingFace ZeroGPU A10G/H200")
+                appendLine("Model: ${model.displayName} ($host/${model.endpoint})")
+                appendLine("Params: duration=${"%.1f".format(durationSeconds)}s seed=$randomSeed | DNS=${CloudDns.describeHost(host)}")
+                appendLine("Size: ${saved.length() / 1024} KB")
+                append("Time: $elapsed ms")
+            }
+            Result.success(GenerationOutput(file = saved, telemetryLog = log))
+        } catch (t: Throwable) {
+            val elapsed = System.currentTimeMillis() - startedMs
+            val errLog = buildString {
+                appendLine("[HF ZEROGPU VIDEO • ERROR]")
+                appendLine("Model: ${model.displayName} ($host/${model.endpoint})")
+                appendLine("DNS: ${CloudDns.describeHost(host)}")
+                appendLine("Error: ${t.javaClass.simpleName}: ${t.message}")
+                append("Time: $elapsed ms")
+            }
+            Result.failure(TelemetryException(t.message ?: "Video failed", errLog, t))
         }
     }
 
@@ -228,7 +295,6 @@ class GradioSpaceClient {
                 throw IOException("Upload failed (${res.code}): ${txt.take(180)}")
             }
             val arr = JSONArray(txt)
-            if (arr.length() == 0) throw IOException("Empty upload path")
             return arr.getString(0)
         }
     }
@@ -242,7 +308,7 @@ class GradioSpaceClient {
         expectVideo: Boolean,
         onStatus: (String) -> Unit
     ): File {
-        onStatus("Submitting job to Cloud GPU...")
+        onStatus("Sending request to Cloud GPU...")
         val payload = JSONObject().put("data", dataArray).toString()
         val callReq = Request.Builder()
             .url("$spaceHost/gradio_api/call/$endpoint")
@@ -349,7 +415,7 @@ class GradioSpaceClient {
     private fun friendlyZeroGpuError(raw: String): String {
         val lower = raw.lowercase()
         return when {
-            "quota" in lower || "exceeded" in lower || "gpu" in lower && "limit" in lower ->
+            "quota" in lower || "exceeded" in lower || ("gpu" in lower && "limit" in lower) ->
                 "Free ZeroGPU daily quota முடிந்தது! Settings-ல் Kaggle/Colab ComfyUI URL அல்லது நாளை retry பண்ணுங்க."
             "nsfw" in lower || "safety" in lower || "moderation" in lower ->
                 "Public Space filter தடுத்தது — Settings-ல் Free Kaggle/Colab ComfyUI URL mode use பண்ணினால் 100% uncensored வரும்."
@@ -364,6 +430,4 @@ class GradioSpaceClient {
 
     private fun Request.Builder.applyAuth(hfToken: String): Request.Builder =
         if (hfToken.isNotBlank()) header("Authorization", "Bearer $hfToken") else this
-
-    private fun okhttp3.Response.statusCodeCompat(c: Int) = c
 }

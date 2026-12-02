@@ -1,5 +1,7 @@
 package com.nvmkdream.clouddreamstudio.data
 
+import java.io.File
+
 enum class CloudEngine(val label: String) {
     HF_ZEROGPU("HF ZeroGPU (Free)"),
     COMFY_CLOUD("Kaggle / Colab ComfyUI")
@@ -98,5 +100,17 @@ data class GeneratedItem(
     val filePath: String,
     val prompt: String,
     val modelName: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val telemetryLog: String = ""
 )
+
+data class GenerationOutput(
+    val file: File,
+    val telemetryLog: String
+)
+
+class TelemetryException(
+    override val message: String,
+    val telemetryLog: String,
+    cause: Throwable? = null
+) : java.io.IOException(message, cause)

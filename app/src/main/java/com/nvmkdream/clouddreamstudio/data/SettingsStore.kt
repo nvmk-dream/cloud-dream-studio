@@ -55,7 +55,8 @@ class SettingsStore(context: Context) {
                                 filePath = path,
                                 prompt = o.optString("prompt"),
                                 modelName = o.optString("modelName"),
-                                createdAt = o.optLong("createdAt")
+                                createdAt = o.optLong("createdAt"),
+                                telemetryLog = o.optString("telemetryLog", "")
                             )
                         )
                     }
@@ -89,6 +90,7 @@ class SettingsStore(context: Context) {
                     put("prompt", it.prompt)
                     put("modelName", it.modelName)
                     put("createdAt", it.createdAt)
+                    put("telemetryLog", it.telemetryLog)
                 }
             )
         }

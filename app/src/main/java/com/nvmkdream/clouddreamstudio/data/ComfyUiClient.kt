@@ -13,9 +13,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+data class ComfyProbeResult(
+    val summary: String,
+    val gpuSummary: String,
+    val telemetryLog: String
+)
 
 class ComfyUiClient {
     companion object {
@@ -28,38 +36,93 @@ class ComfyUiClient {
                 "https://$trimmed"
             }
         }
+
+        private fun hostOf(url: String): String =
+            runCatching { URI(url).host.orEmpty() }.getOrDefault("")
+
+        private fun tunnelKind(host: String): String = when {
+            host.endsWith("trycloudflare.com", true) -> "Cloudflare Tunnel"
+            host.endsWith("lhr.life", true) -> "localhost.run Tunnel"
+            host.endsWith("pinggy.link", true) || host.endsWith("pinggy.io", true) -> "Pinggy Tunnel"
+            else -> "Custom Host"
+        }
     }
 
-
     private val client = OkHttpClient.Builder()
+        .dns(CloudDns)
         .connectTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
-    suspend fun testConnection(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun testConnection(baseUrl: String): Result<ComfyProbeResult> = withContext(Dispatchers.IO) {
         val clean = normalizeUrl(baseUrl)
-        if (!clean.startsWith("http")) return@withContext Result.failure(IllegalArgumentException("Invalid URL"))
-        runCatching {
-            val req = Request.Builder().url("$clean/system_stats").get().build()
-            client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) {
-                    if (res.code == 502 || res.code == 503) {
-                        throw IOException("HTTP ${res.code} — Colab/Kaggle-இல் ComfyUI server இன்னும் start ஆகவில்லை அல்லது GPU OFF நிலையில் உள்ளது (20s கழித்து Retry செய்யுங்கள்)")
+        if (!clean.startsWith("http")) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid URL"))
+        }
+        val startedMs = System.currentTimeMillis()
+        val host = hostOf(clean)
+        try {
+            var lastErr: Throwable? = null
+            for (attempt in 1..3) {
+                try {
+                    val req = Request.Builder().url("$clean/system_stats").get().build()
+                    client.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) {
+                            if (res.code == 502 || res.code == 503) {
+                                throw IOException("HTTP ${res.code} — Colab/Kaggle-இல் ComfyUI server இன்னும் start ஆகவில்லை அல்லது GPU OFF நிலையில் உள்ளது (20s கழித்து Retry செய்யுங்கள்)")
+                            }
+                            throw IOException("HTTP ${res.code}")
+                        }
+                        val body = res.body?.string().orEmpty()
+                        val json = JSONObject(body)
+                        val gpuInfo = parseGpuDevices(json)
+                        val comfyVer = json.optJSONObject("system")?.optString("comfyui_version", "").orEmpty()
+                        val ckpt = runCatching { fetchDefaultCheckpoint(clean) }.getOrNull()
+                        val elapsed = System.currentTimeMillis() - startedMs
+                        val dnsMode = CloudDns.describeHost(host)
+                        val log = buildString {
+                            appendLine("[COMFY CLOUD • CONNECTED]")
+                            appendLine("GPU: $gpuInfo")
+                            appendLine("Checkpoint: ${ckpt ?: "Checking..."}")
+                            if (comfyVer.isNotBlank()) appendLine("ComfyUI: v$comfyVer")
+                            appendLine("Tunnel: ${tunnelKind(host)} ($host)")
+                            appendLine("DNS: $dnsMode")
+                            append("Time: $elapsed ms")
+                        }
+                        return@withContext Result.success(
+                            ComfyProbeResult(
+                                summary = gpuInfo,
+                                gpuSummary = gpuInfo,
+                                telemetryLog = log
+                            )
+                        )
                     }
-                    throw IOException("HTTP ${res.code}")
-                }
-                val json = JSONObject(res.body?.string().orEmpty())
-                val devices = json.optJSONArray("devices")
-                if (devices != null && devices.length() > 0) {
-                    val d = devices.getJSONObject(0)
-                    val name = d.optString("name", "Cloud GPU").substringAfter(":").trim()
-                    val vramGb = d.optLong("vram_total", 0L) / (1024.0 * 1024.0 * 1024.0)
-                    "$name (${"%.1f".format(vramGb)} GB VRAM)"
-                } else {
-                    "ComfyUI Connected"
+                } catch (e: UnknownHostException) {
+                    lastErr = e
+                    if (attempt < 3) delay(2500)
+                } catch (e: IOException) {
+                    lastErr = e
+                    if ((e.message?.contains("502") == true || e.message?.contains("503") == true) && attempt < 3) {
+                        delay(3000)
+                    } else {
+                        throw e
+                    }
                 }
             }
+            throw (lastErr ?: IOException("Connection failed"))
+        } catch (t: Throwable) {
+            val elapsed = System.currentTimeMillis() - startedMs
+            val dnsMode = CloudDns.describeHost(host)
+            val errLog = buildString {
+                appendLine("[COMFY CLOUD • ERROR]")
+                appendLine("Stage: Connection Test (/system_stats)")
+                appendLine("Host: $host (${tunnelKind(host)})")
+                appendLine("DNS: $dnsMode")
+                appendLine("Error: ${t.javaClass.simpleName}: ${t.message}")
+                append("Time: $elapsed ms")
+            }
+            Result.failure(TelemetryException(t.message ?: "Connection failed", errLog, t))
         }
     }
 
@@ -75,18 +138,28 @@ class ComfyUiClient {
         seed: Long,
         outFile: File,
         onStatus: (String) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            val clean = baseUrl.trim().trimEnd('/')
-            onStatus("Checking loaded ComfyUI model...")
-            val ckptName = fetchDefaultCheckpoint(clean)
+    ): Result<GenerationOutput> = withContext(Dispatchers.IO) {
+        val clean = normalizeUrl(baseUrl)
+        val host = hostOf(clean)
+        val startedMs = System.currentTimeMillis()
+        var stage = "Inspecting GPU (/system_stats)"
+        var gpuInfo = "Cloud GPU"
+        var ckptName = "unknown"
+        var actualSeed = seed
+
+        try {
+            gpuInfo = runCatching { fetchGpuSummary(clean) }.getOrDefault("ComfyUI Cloud GPU")
+            stage = "Fetching Checkpoint (/object_info)"
+            onStatus("Checking loaded ComfyUI model ($gpuInfo)...")
+            ckptName = fetchDefaultCheckpoint(clean)
 
             val uploadedName = if (sourceImage != null) {
+                stage = "Uploading Source Image (/upload/image)"
                 onStatus("Uploading image to ComfyUI...")
                 uploadImage(clean, sourceImage)
             } else null
 
-            val actualSeed = if (seed < 0) (1000..999999999).random().toLong() else seed
+            actualSeed = if (seed < 0) (1000..999999999).random().toLong() else seed
             val workflow = buildPhotoWorkflow(
                 ckptName = ckptName,
                 prompt = prompt,
@@ -99,11 +172,11 @@ class ComfyUiClient {
                 seed = actualSeed
             )
 
-            onStatus("Queueing ComfyUI ($ckptName)...")
-            val clientId = UUID.randomUUID().toString()
+            stage = "Queueing Workflow (/prompt)"
+            onStatus("Queueing on $gpuInfo...")
             val bodyJson = JSONObject().apply {
                 put("prompt", workflow)
-                put("client_id", clientId)
+                put("client_id", UUID.randomUUID().toString())
             }
             val qReq = Request.Builder()
                 .url("$clean/prompt")
@@ -118,7 +191,8 @@ class ComfyUiClient {
                     ?: throw IOException("Missing prompt_id")
             }
 
-            onStatus("Generating on Cloud GPU ($ckptName)...")
+            stage = "Rendering on GPU (/history/$promptId)"
+            onStatus("Generating on $gpuInfo ($ckptName)...")
             var outputFilename: String? = null
             var outputSubfolder = ""
             var outputType = "output"
@@ -133,7 +207,8 @@ class ComfyUiClient {
                     val entry = root.optJSONObject(promptId) ?: return@use
                     val statusObj = entry.optJSONObject("status")
                     if (statusObj?.optString("status_str") == "error") {
-                        throw IOException("ComfyUI execution failed")
+                        val msgs = statusObj.optJSONArray("messages")?.toString()?.take(220).orEmpty()
+                        throw IOException("ComfyUI execution failed: $msgs")
                     }
                     val outputs = entry.optJSONObject("outputs") ?: return@use
                     val keys = outputs.keys()
@@ -150,38 +225,89 @@ class ComfyUiClient {
                     }
                 }
                 if (outputFilename != null) break
-                if (attempt % 5 == 0) onStatus("Rendering on Cloud GPU (${attempt * 2}s)...")
+                if (attempt % 5 == 0) onStatus("Rendering on $gpuInfo (${attempt * 2}s)...")
             }
 
             val fname = outputFilename ?: throw IOException("ComfyUI timeout (5 min)")
+            stage = "Downloading Output (/view)"
             onStatus("Downloading output...")
             val viewUrl = "$clean/view?filename=${URLEncoder.encode(fname, "UTF-8")}" +
                 "&subfolder=${URLEncoder.encode(outputSubfolder, "UTF-8")}" +
                 "&type=${URLEncoder.encode(outputType, "UTF-8")}"
             val dlReq = Request.Builder().url(viewUrl).get().build()
-            client.newCall(dlReq).execute().use { res ->
+            val bytes = client.newCall(dlReq).execute().use { res ->
                 if (!res.isSuccessful) throw IOException("ComfyUI view failed (${res.code})")
-                val bytes = res.body?.bytes() ?: throw IOException("Empty image")
-                outFile.parentFile?.mkdirs()
-                outFile.writeBytes(bytes)
+                res.body?.bytes() ?: throw IOException("Empty image")
             }
-            outFile
+            outFile.parentFile?.mkdirs()
+            outFile.writeBytes(bytes)
+
+            val elapsed = System.currentTimeMillis() - startedMs
+            val isFlux = "flux" in ckptName.lowercase()
+            val sampler = if (isFlux) "euler/simple cfg=1.0" else "dpmpp_2m/karras cfg=5.5"
+            val modeLabel = if (sourceImage != null) "IMG2IMG (denoise=${"%.2f".format(denoise)})" else "TEXT2IMG"
+            val dnsMode = CloudDns.describeHost(host)
+            val kb = bytes.size / 1024
+            val log = buildString {
+                appendLine("[COMFYUI CLOUD • $modeLabel]")
+                appendLine("GPU: $gpuInfo")
+                appendLine("Pipeline: $ckptName -> KSampler($sampler, steps=$steps, seed=$actualSeed) -> VAEDecode -> SaveImage")
+                appendLine("Tunnel: ${tunnelKind(host)} ($host) | DNS=$dnsMode")
+                appendLine("Resolution: ${width}x${height} | Size: ${kb} KB")
+                append("Time: $elapsed ms")
+            }
+            Result.success(GenerationOutput(file = outFile, telemetryLog = log))
+        } catch (t: Throwable) {
+            val elapsed = System.currentTimeMillis() - startedMs
+            val dnsMode = CloudDns.describeHost(host)
+            val errLog = buildString {
+                appendLine("[COMFYUI CLOUD • ERROR]")
+                appendLine("Stage: $stage")
+                appendLine("GPU: $gpuInfo | Model: $ckptName")
+                appendLine("Tunnel: ${tunnelKind(host)} ($host) | DNS=$dnsMode")
+                appendLine("Params: ${width}x${height} steps=$steps seed=$actualSeed")
+                appendLine("Error: ${t.javaClass.simpleName}: ${t.message}")
+                append("Time: $elapsed ms")
+            }
+            Result.failure(TelemetryException(t.message ?: "ComfyUI failed", errLog, t))
+        }
+    }
+
+    private fun parseGpuDevices(json: JSONObject): String {
+        val devices = json.optJSONArray("devices") ?: return "ComfyUI Connected"
+        if (devices.length() == 0) return "ComfyUI Connected"
+        val d0 = devices.getJSONObject(0)
+        val name = d0.optString("name", "Cloud GPU").substringAfter(":").substringBefore(" :").trim()
+        var totalVram = 0L
+        for (i in 0 until devices.length()) {
+            totalVram += devices.optJSONObject(i)?.optLong("vram_total", 0L) ?: 0L
+        }
+        val vramGb = totalVram / (1024.0 * 1024.0 * 1024.0)
+        val countPrefix = if (devices.length() > 1) "${devices.length()}x " else ""
+        return "$countPrefix$name (${"%.1f".format(vramGb)} GB VRAM)"
+    }
+
+    private fun fetchGpuSummary(cleanUrl: String): String {
+        val req = Request.Builder().url("$cleanUrl/system_stats").get().build()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return "ComfyUI Cloud GPU"
+            return parseGpuDevices(JSONObject(res.body?.string().orEmpty()))
         }
     }
 
     private fun fetchDefaultCheckpoint(cleanUrl: String): String {
         val req = Request.Builder().url("$cleanUrl/object_info/CheckpointLoaderSimple").get().build()
         client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) throw IOException("Cannot read ComfyUI checkpoints (${res.code})")
-            val root = JSONObject(res.body?.string().orEmpty())
-            val ckpts = root.optJSONObject("CheckpointLoaderSimple")
-                ?.optJSONObject("input")
-                ?.optJSONObject("required")
-                ?.optJSONArray("ckpt_name")
-                ?.optJSONArray(0)
-                ?: JSONArray()
+            val txt = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw IOException("Failed to fetch ComfyUI models (${res.code})")
+            val root = JSONObject(txt)
+            val arr = root.getJSONObject("CheckpointLoaderSimple")
+                .getJSONObject("input")
+                .getJSONObject("required")
+                .getJSONArray("ckpt_name")
+                .getJSONArray(0)
             val list = buildList {
-                for (i in 0 until ckpts.length()) add(ckpts.getString(i))
+                for (i in 0 until arr.length()) add(arr.getString(i))
             }
             if (list.isEmpty()) throw IOException("No .safetensors checkpoint found in ComfyUI!")
             return list.firstOrNull {
@@ -220,7 +346,6 @@ class ComfyUiClient {
         val cfg = if (isFlux) 1.0 else 5.5
         val sampler = if (isFlux) "euler" else "dpmpp_2m"
         val scheduler = if (isFlux) "simple" else "karras"
-
         return JSONObject().apply {
             put("4", JSONObject().apply {
                 put("class_type", "CheckpointLoaderSimple")

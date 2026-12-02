@@ -7,21 +7,22 @@ import androidx.lifecycle.viewModelScope
 import com.nvmkdream.clouddreamstudio.data.AspectPreset
 import com.nvmkdream.clouddreamstudio.data.CloudEngine
 import com.nvmkdream.clouddreamstudio.data.ComfyUiClient
-import com.nvmkdream.clouddreamstudio.data.KaggleLauncherClient
 import com.nvmkdream.clouddreamstudio.data.GeneratedItem
 import com.nvmkdream.clouddreamstudio.data.GradioSpaceClient
 import com.nvmkdream.clouddreamstudio.data.HfPhotoModel
 import com.nvmkdream.clouddreamstudio.data.HfVideoModel
+import com.nvmkdream.clouddreamstudio.data.KaggleLauncherClient
 import com.nvmkdream.clouddreamstudio.data.MediaType
 import com.nvmkdream.clouddreamstudio.data.PhotoMode
 import com.nvmkdream.clouddreamstudio.data.SettingsStore
+import com.nvmkdream.clouddreamstudio.data.TelemetryException
 import com.nvmkdream.clouddreamstudio.util.MediaSaver
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -44,12 +45,16 @@ data class StudioUiState(
     val isGeneratingPhoto: Boolean = false,
     val photoStatus: String = "",
     val latestPhotoPath: String? = null,
+    val latestPhotoLog: String = "",
+    val latestPhotoLogIsError: Boolean = false,
     val videoSourcePath: String? = null,
     val motionPrompt: String = "natural gentle smile, soft breeze moving hair and saree pallu, cinematic DSLR depth of field, smooth natural motion",
     val videoDuration: Float = 3.5f,
     val isGeneratingVideo: Boolean = false,
     val videoStatus: String = "",
     val latestVideoPath: String? = null,
+    val latestVideoLog: String = "",
+    val latestVideoLogIsError: Boolean = false,
     val hfTokenInput: String = "",
     val hfTokenStatus: String = "",
     val testingHf: Boolean = false,
@@ -61,6 +66,8 @@ data class StudioUiState(
     val kaggleFastGpu: Boolean = true,
     val launchingKaggle: Boolean = false,
     val kaggleStatus: String = "",
+    val latestCloudLog: String = "",
+    val latestCloudLogIsError: Boolean = false,
     val history: List<GeneratedItem> = emptyList(),
     val toastMessage: String? = null
 )
@@ -87,6 +94,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectTab(tab: StudioTab) = _ui.update { it.copy(activeTab = tab) }
     fun clearToast() = _ui.update { it.copy(toastMessage = null) }
+    fun showToast(msg: String) = _ui.update { it.copy(toastMessage = msg) }
 
     fun setEngine(engine: CloudEngine) {
         store.preferredEngine = engine
@@ -204,8 +212,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val res = gradio.verifyHfToken(token)
             _ui.update {
                 res.fold(
-                    onSuccess = { info -> it.copy(testingHf = false, hfTokenStatus = "OK: $info", toastMessage = "HF Connected: $info") },
-                    onFailure = { e -> it.copy(testingHf = false, hfTokenStatus = "Error: ${e.message}") }
+                    onSuccess = { info ->
+                        it.copy(
+                            testingHf = false,
+                            hfTokenStatus = "OK: $info",
+                            latestCloudLog = "[HF TOKEN • VERIFIED]\nAccount: $info",
+                            latestCloudLogIsError = false,
+                            toastMessage = "HF Connected: $info"
+                        )
+                    },
+                    onFailure = { e ->
+                        it.copy(
+                            testingHf = false,
+                            hfTokenStatus = "Error: ${e.message}",
+                            latestCloudLog = "[HF TOKEN • ERROR]\nError: ${e.message}",
+                            latestCloudLogIsError = true
+                        )
+                    }
                 )
             }
         }
@@ -233,7 +256,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         kaggleLaunchJob?.cancel()
         kaggleLaunchJob = viewModelScope.launch {
             try {
-                _ui.update { it.copy(launchingKaggle = true, kaggleStatus = "Starting Kaggle GPU session...") }
+                _ui.update {
+                    it.copy(
+                        launchingKaggle = true,
+                        kaggleStatus = "Starting Kaggle GPU session...",
+                        latestCloudLog = "[KAGGLE LAUNCHER • STARTING]\nAccount: $user\nMode: ${if (fastGpu) "Fast GPU (NvidiaTeslaP100)" else "T4 x2 (NvidiaTeslaT4)"}",
+                        latestCloudLogIsError = false
+                    )
+                }
                 val res = kaggleLauncher.launchKaggleGpu(user, tok, fastGpu = fastGpu) { msg ->
                     _ui.update { it.copy(kaggleStatus = msg) }
                 }
@@ -247,16 +277,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 kaggleStatus = "Connected: ${launched.gpuName}",
                                 comfyUrlInput = launched.url,
                                 engine = CloudEngine.COMFY_CLOUD,
+                                latestCloudLog = launched.telemetryLog,
+                                latestCloudLogIsError = false,
                                 toastMessage = "Kaggle GPU Ready & Auto-Connected!"
                             )
                         }
                         testComfyConnection()
                     },
                     onFailure = { e ->
+                        val log = (e as? TelemetryException)?.telemetryLog
+                            ?: "[KAGGLE LAUNCHER • ERROR]\nError: ${e.message}"
                         _ui.update {
                             it.copy(
                                 launchingKaggle = false,
-                                kaggleStatus = "Error: ${e.message}"
+                                kaggleStatus = "Error: ${e.message}",
+                                latestCloudLog = log,
+                                latestCloudLogIsError = true
                             )
                         }
                     }
@@ -298,14 +334,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             kaggleStatus = "Found: ${launched.gpuName}",
                             comfyUrlInput = launched.url,
                             engine = CloudEngine.COMFY_CLOUD,
+                            latestCloudLog = launched.telemetryLog,
+                            latestCloudLogIsError = false,
                             toastMessage = "Kaggle ComfyUI URL Connected!"
                         )
                     }
                     testComfyConnection()
                 },
                 onFailure = { e ->
+                    val log = (e as? TelemetryException)?.telemetryLog
+                        ?: "[KAGGLE RELAY • ERROR]\nError: ${e.message}"
                     _ui.update {
                         it.copy(
+                            latestCloudLog = log,
+                            latestCloudLogIsError = true,
                             toastMessage = e.message ?: "URL ready ஆகவில்லை"
                         )
                     }
@@ -325,8 +367,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val res = comfy.testConnection(url)
             _ui.update {
                 res.fold(
-                    onSuccess = { info -> it.copy(testingComfy = false, comfyStatus = "Online: $info", toastMessage = "GPU Connected: $info") },
-                    onFailure = { e -> it.copy(testingComfy = false, comfyStatus = "Offline: ${e.message}") }
+                    onSuccess = { probe ->
+                        it.copy(
+                            testingComfy = false,
+                            comfyStatus = "Online: ${probe.summary}",
+                            latestCloudLog = probe.telemetryLog,
+                            latestCloudLogIsError = false,
+                            toastMessage = "GPU Connected: ${probe.summary}"
+                        )
+                    },
+                    onFailure = { e ->
+                        val log = (e as? TelemetryException)?.telemetryLog
+                            ?: "[COMFY CLOUD • ERROR]\nError: ${e.message}"
+                        it.copy(
+                            testingComfy = false,
+                            comfyStatus = "Offline: ${e.message}",
+                            latestCloudLog = log,
+                            latestCloudLogIsError = true
+                        )
+                    }
                 )
             }
         }
@@ -394,29 +453,36 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
             _ui.update { cur ->
                 res.fold(
-                    onSuccess = { saved ->
+                    onSuccess = { out ->
                         val modelLabel = if (cur.engine == CloudEngine.COMFY_CLOUD) "ComfyUI Cloud" else cur.hfPhotoModel.displayName
                         val updatedHistory = store.addHistory(
                             GeneratedItem(
                                 id = UUID.randomUUID().toString(),
                                 type = MediaType.PHOTO,
-                                filePath = saved.absolutePath,
+                                filePath = out.file.absolutePath,
                                 prompt = prompt,
                                 modelName = modelLabel,
-                                createdAt = System.currentTimeMillis()
+                                createdAt = System.currentTimeMillis(),
+                                telemetryLog = out.telemetryLog
                             )
                         )
                         cur.copy(
                             isGeneratingPhoto = false,
                             photoStatus = "Done!",
-                            latestPhotoPath = saved.absolutePath,
+                            latestPhotoPath = out.file.absolutePath,
+                            latestPhotoLog = out.telemetryLog,
+                            latestPhotoLogIsError = false,
                             history = updatedHistory
                         )
                     },
                     onFailure = { e ->
+                        val errLog = (e as? TelemetryException)?.telemetryLog
+                            ?: "[PHOTO • ERROR]\nError: ${e.javaClass.simpleName}: ${e.message}"
                         cur.copy(
                             isGeneratingPhoto = false,
                             photoStatus = "",
+                            latestPhotoLog = errLog,
+                            latestPhotoLogIsError = true,
                             toastMessage = e.message ?: "Generation failed"
                         )
                     }
@@ -450,28 +516,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
             _ui.update { cur ->
                 res.fold(
-                    onSuccess = { saved ->
+                    onSuccess = { out ->
                         val updatedHistory = store.addHistory(
                             GeneratedItem(
                                 id = UUID.randomUUID().toString(),
                                 type = MediaType.VIDEO,
-                                filePath = saved.absolutePath,
+                                filePath = out.file.absolutePath,
                                 prompt = motion,
                                 modelName = cur.hfVideoModel.displayName,
-                                createdAt = System.currentTimeMillis()
+                                createdAt = System.currentTimeMillis(),
+                                telemetryLog = out.telemetryLog
                             )
                         )
                         cur.copy(
                             isGeneratingVideo = false,
                             videoStatus = "Video Ready!",
-                            latestVideoPath = saved.absolutePath,
+                            latestVideoPath = out.file.absolutePath,
+                            latestVideoLog = out.telemetryLog,
+                            latestVideoLogIsError = false,
                             history = updatedHistory
                         )
                     },
                     onFailure = { e ->
+                        val errLog = (e as? TelemetryException)?.telemetryLog
+                            ?: "[VIDEO • ERROR]\nError: ${e.javaClass.simpleName}: ${e.message}"
                         cur.copy(
                             isGeneratingVideo = false,
                             videoStatus = "",
+                            latestVideoLog = errLog,
+                            latestVideoLogIsError = true,
                             toastMessage = e.message ?: "Video generation failed"
                         )
                     }

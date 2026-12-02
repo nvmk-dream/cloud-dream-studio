@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -68,9 +70,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -88,6 +96,9 @@ import com.nvmkdream.clouddreamstudio.data.HfVideoModel
 import com.nvmkdream.clouddreamstudio.data.MediaType
 import com.nvmkdream.clouddreamstudio.data.PhotoMode
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private val STYLE_TAGS = listOf(
@@ -372,6 +383,15 @@ fun PhotoStudioScreen(
                 }
             }
         }
+
+        if (state.latestPhotoLog.isNotBlank()) {
+            TelemetryLogCard(
+                title = if (state.latestPhotoLogIsError) "Photo Error Log" else "Photo Output Log",
+                logText = state.latestPhotoLog,
+                isError = state.latestPhotoLogIsError,
+                onCopy = { vm.showToast("Output/Error Log copied") }
+            )
+        }
     }
 
     zoomPath?.let { p -> FullscreenImageDialog(path = p, onDismiss = { zoomPath = null }) }
@@ -501,6 +521,15 @@ fun VideoStudioScreen(
                 }
             }
         }
+
+        if (state.latestVideoLog.isNotBlank()) {
+            TelemetryLogCard(
+                title = if (state.latestVideoLogIsError) "Video Error Log" else "Video Output Log",
+                logText = state.latestVideoLog,
+                isError = state.latestVideoLogIsError,
+                onCopy = { vm.showToast("Video Log copied") }
+            )
+        }
     }
 }
 
@@ -510,10 +539,10 @@ fun GalleryHistoryScreen(
     vm: StudioViewModel,
     modifier: Modifier = Modifier
 ) {
-    var selectedItem by remember { mutableStateOf<GeneratedItem?>(null) }
+    var selectedEntry by remember { mutableStateOf<Pair<Int, GeneratedItem>?>(null) }
 
     if (state.history.isEmpty()) {
-        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(52.dp), tint = VioletAccent)
                 Text("இன்னும் Photos / Videos எதுவும் இல்லை", style = MaterialTheme.typography.titleMedium)
@@ -530,11 +559,12 @@ fun GalleryHistoryScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier.fillMaxSize()
     ) {
-        items(state.history, key = { it.id }) { item ->
+        itemsIndexed(state.history, key = { _, it -> it.id }) { idx, item ->
+            val resultNum = state.history.size - idx
             Card(
                 colors = CardDefaults.cardColors(containerColor = ObsidianCard),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.clickable { selectedItem = item }
+                modifier = Modifier.clickable { selectedEntry = resultNum to item }
             ) {
                 Box(Modifier.fillMaxWidth().height(190.dp)) {
                     if (item.type == MediaType.VIDEO) {
@@ -559,17 +589,53 @@ fun GalleryHistoryScreen(
                             .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
-                        Text(if (item.type == MediaType.VIDEO) "MP4" else item.modelName, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        Text(
+                            if (item.type == MediaType.VIDEO) "#$resultNum MP4" else "#$resultNum ${item.modelName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
     }
 
-    selectedItem?.let { item ->
-        Dialog(onDismissRequest = { selectedItem = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.94f)).padding(16.dp)) {
-                Column(Modifier.align(Alignment.Center).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    selectedEntry?.let { (resultNum, item) ->
+        val dateStr = remember(item.createdAt) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(item.createdAt))
+        }
+        val detailLog = remember(item) {
+            item.telemetryLog.ifBlank {
+                "[OUTPUT • ${item.type.name}]\nModel: ${item.modelName}\nFile: ${File(item.filePath).name}"
+            }
+        }
+        Dialog(onDismissRequest = { selectedEntry = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF0A0F1E).copy(alpha = 0.96f)).padding(16.dp)) {
+                Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Result #$resultNum • $dateStr",
+                            color = CyanAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { vm.deleteHistoryItem(item.id); selectedEntry = null }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = RoseError)
+                        }
+                    }
                     if (item.type == MediaType.VIDEO) {
                         VideoPlayerBox(filePath = item.filePath)
                     } else {
@@ -577,26 +643,29 @@ fun GalleryHistoryScreen(
                             model = File(item.filePath),
                             contentDescription = item.prompt,
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth().height(420.dp)
+                            modifier = Modifier.fillMaxWidth().height(340.dp).clip(RoundedCornerShape(14.dp))
                         )
                     }
-                    Text(item.prompt, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(item.prompt, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    TelemetryLogCard(
+                        title = "Pipeline & GPU Telemetry",
+                        logText = detailLog,
+                        isError = false,
+                        onCopy = { vm.showToast("Telemetry log copied") }
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(onClick = { vm.saveToPhoneGallery(item.filePath, item.type) }, modifier = Modifier.weight(1f)) {
+                        Button(onClick = { vm.saveToPhoneGallery(item.filePath, item.type) }, modifier = Modifier.weight(1f).minimumInteractiveComponentSize()) {
                             Icon(Icons.Default.Download, contentDescription = "Save")
                             Spacer(Modifier.width(4.dp))
                             Text("Save")
                         }
                         if (item.type == MediaType.PHOTO) {
-                            OutlinedButton(onClick = { selectedItem = null; vm.sendPhotoToVideo(item.filePath) }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { selectedEntry = null; vm.sendPhotoToVideo(item.filePath) }, modifier = Modifier.weight(1f).minimumInteractiveComponentSize()) {
                                 Text("Video", color = CyanAccent)
                             }
                         }
-                        IconButton(onClick = { vm.deleteHistoryItem(item.id); selectedItem = null }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = RoseError)
-                        }
                     }
-                    TextButton(onClick = { selectedItem = null }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    TextButton(onClick = { selectedEntry = null }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                         Text("Close", color = Color.White)
                     }
                 }
@@ -813,6 +882,97 @@ fun CloudSettingsScreen(
                         Text("Kaggle Settings", maxLines = 1, softWrap = false, fontSize = 13.sp)
                     }
                 }
+            }
+        }
+
+        if (state.latestCloudLog.isNotBlank()) {
+            TelemetryLogCard(
+                title = if (state.latestCloudLogIsError) "4. Cloud Error Log" else "4. Cloud GPU & Tunnel Log",
+                logText = state.latestCloudLog,
+                isError = state.latestCloudLogIsError,
+                onCopy = { vm.showToast("Cloud log copied") }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelemetryLogCard(
+    title: String,
+    logText: String,
+    isError: Boolean,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clipboard = LocalClipboardManager.current
+    val borderColor = if (isError) RoseError.copy(alpha = 0.65f) else CyanAccent.copy(alpha = 0.45f)
+    val headerColor = if (isError) RoseError else CyanAccent
+
+    val styledLog = remember(logText) {
+        buildAnnotatedString {
+            val lines = logText.lines()
+            lines.forEachIndexed { idx, line ->
+                val trimmed = line.trimStart()
+                val lineColor = when {
+                    trimmed.startsWith("Error:", ignoreCase = true) -> RoseError
+                    trimmed.startsWith("Time:", ignoreCase = true) -> EmeraldOk
+                    trimmed.startsWith("[") -> CyanAccent
+                    else -> Color(0xFFE2E8F0)
+                }
+                val weight = if (trimmed.startsWith("[") || trimmed.startsWith("Time:") || trimmed.startsWith("Error:")) {
+                    FontWeight.SemiBold
+                } else {
+                    FontWeight.Normal
+                }
+                withStyle(SpanStyle(color = lineColor, fontWeight = weight)) {
+                    append(line)
+                }
+                if (idx < lines.lastIndex) append("\n")
+            }
+        }
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth().testTag("telemetry_log_card")
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Terminal, contentDescription = null, tint = headerColor, modifier = Modifier.size(18.dp))
+                    Text(title, color = headerColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(logText))
+                        onCopy()
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("copy_telemetry_log_btn")
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Log", modifier = Modifier.size(15.dp), tint = CyanAccent)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Copy Log", fontSize = 12.sp, color = CyanAccent)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF090E1A), RoundedCornerShape(10.dp))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = styledLog,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
             }
         }
     }
