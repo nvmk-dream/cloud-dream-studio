@@ -66,12 +66,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val store = SettingsStore(application)
     private val gradio = GradioSpaceClient()
     private val comfy = ComfyUiClient()
+    private val kaggleLauncher = KaggleLauncherClient()
 
     private val _ui = MutableStateFlow(
         StudioUiState(
             engine = store.preferredEngine,
             hfTokenInput = store.hfToken,
             comfyUrlInput = store.comfyUrl,
+            kaggleUsernameInput = store.kaggleUsername,
+            kaggleTokenInput = store.kaggleToken,
             history = store.loadHistory()
         )
     )
