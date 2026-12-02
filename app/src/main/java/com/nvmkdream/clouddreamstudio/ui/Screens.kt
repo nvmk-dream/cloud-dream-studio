@@ -76,6 +76,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -696,18 +697,20 @@ fun CloudSettingsScreen(
                             val uri = Uri.parse("https://colab.research.google.com/github/nvmk-dream/cloud-dream-studio/blob/main/cloud-notebook/Kaggle_Colab_ComfyUI_Setup.ipynb")
                             context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                         },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("open_colab_btn")
                     ) {
-                        Text("Open Google Colab", maxLines = 1)
+                        Text("Open Colab", maxLines = 1, softWrap = false, fontSize = 13.sp)
                     }
                     OutlinedButton(
                         onClick = {
                             val uri = Uri.parse("https://github.com/nvmk-dream/cloud-dream-studio/blob/main/cloud-notebook/Kaggle_Colab_ComfyUI_Setup.ipynb")
                             context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                         },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("open_notebook_guide_btn")
                     ) {
-                        Text("Notebook Guide", maxLines = 1)
+                        Text("Setup Guide", maxLines = 1, softWrap = false, fontSize = 13.sp)
                     }
                 }
             }
@@ -726,7 +729,7 @@ fun CloudSettingsScreen(
                 OutlinedTextField(
                     value = state.kaggleUsernameInput,
                     onValueChange = vm::setKaggleUsernameInput,
-                    label = { Text("Kaggle Username (e.g. nvmksmanikandan)") },
+                    label = { Text("Kaggle Username or Profile URL") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("kaggle_username_input")
                 )
@@ -771,18 +774,20 @@ fun CloudSettingsScreen(
                     OutlinedButton(
                         onClick = vm::fetchActiveKaggleUrl,
                         enabled = !state.launchingKaggle,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("fetch_kaggle_url_btn")
                     ) {
-                        Text("Check Active URL", maxLines = 1)
+                        Text("Fetch URL", maxLines = 1, softWrap = false, fontSize = 13.sp)
                     }
                     OutlinedButton(
                         onClick = {
                             val uri = Uri.parse("https://www.kaggle.com/settings")
                             context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                         },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("open_kaggle_settings_btn")
                     ) {
-                        Text("Kaggle Settings", maxLines = 1)
+                        Text("Kaggle Settings", maxLines = 1, softWrap = false, fontSize = 13.sp)
                     }
                 }
             }

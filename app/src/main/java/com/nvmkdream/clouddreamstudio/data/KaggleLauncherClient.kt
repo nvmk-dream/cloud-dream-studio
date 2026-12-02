@@ -31,8 +31,23 @@ class KaggleLauncherClient {
         private const val KERNEL_SLUG = "cloud-dream-comfyui-gpu"
         private const val RELAY_BASE = "https://my-dream-women-v-3-0.onrender.com/api/comfy-relay"
 
+        fun normalizeUsername(raw: String): String {
+            var s = raw.trim()
+            if (s.isBlank()) return ""
+            s = s.substringBefore("?").substringBefore("#").trim().trimEnd('/')
+            val idx = s.lowercase().indexOf("kaggle.com/")
+            if (idx >= 0) {
+                s = s.substring(idx + "kaggle.com/".length).trim('/')
+                if (s.startsWith("code/", ignoreCase = true)) {
+                    s = s.substring(5)
+                }
+                s = s.substringBefore('/')
+            }
+            return s.removePrefix("@").trim()
+        }
+
         fun channelFor(username: String, token: String): String {
-            val raw = "cds-comfy-v1:${username.trim().lowercase()}:${token.trim()}"
+            val raw = "cds-comfy-v1:${normalizeUsername(username).lowercase()}:${token.trim()}"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             val hex = digest.joinToString("") { "%02x".format(it) }
             return "cds-${hex.take(24)}"
@@ -41,7 +56,7 @@ class KaggleLauncherClient {
 
     suspend fun fetchRelayUrl(username: String, token: String): Result<KaggleLaunchResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val u = username.trim()
+            val u = normalizeUsername(username)
             val t = token.trim()
             if (u.isBlank() || t.isBlank()) throw IllegalArgumentException("Kaggle Username மற்றும் Token இரண்டையும் போடுங்க!")
             val channel = channelFor(u, t)
@@ -64,7 +79,7 @@ class KaggleLauncherClient {
         onStatus: (String) -> Unit
     ): Result<KaggleLaunchResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val u = username.trim()
+            val u = normalizeUsername(username)
             val t = token.trim()
             if (u.isBlank() || t.isBlank()) {
                 throw IllegalArgumentException("Kaggle Username மற்றும் API Token (KGAT_...) போடுங்க!")
@@ -75,7 +90,7 @@ class KaggleLauncherClient {
             val pushTs = System.currentTimeMillis() - 1000L
 
             onStatus("Preparing relay channel...")
-            postRelayState(relayUrl, "dispatching", "Launching Kaggle kernel...")
+            postRelayState(relayUrl, "dispatching", "Queued on Kaggle GPU...")
 
             onStatus("Pushing GPU runner to Kaggle ($u/$KERNEL_SLUG)...")
             val scriptText = buildKernelPython(relayUrl)
@@ -100,8 +115,11 @@ class KaggleLauncherClient {
             onStatus("Kaggle GPU session queued! Waiting for GPU boot (~2-4 mins)...")
 
             // Wait up to 12 minutes for first-time ComfyUI + RealVisXL V5.0 download
+            val startedMs = System.currentTimeMillis()
+            var lastStage = "Queued on Kaggle GPU (~2-4 mins total)..."
             for (attempt in 1..144) {
                 delay(5000)
+                val sec = ((System.currentTimeMillis() - startedMs) / 1000L).toInt()
 
                 val relay = runCatching { pollRelay(channel) }.getOrNull()
                 if (relay != null && relay.optLong("updatedAt", 0L) >= pushTs) {
@@ -119,12 +137,13 @@ class KaggleLauncherClient {
                             throw IOException(err.ifBlank { "Kaggle GPU setup failed" })
                         }
                         else -> if (detail.isNotBlank()) {
-                            onStatus(detail)
+                            lastStage = detail
                         }
                     }
                 }
+                onStatus("$lastStage (${sec}s)")
 
-                // Also check Kaggle kernel status API every 10s to catch early crashes / completion
+                // Check Kaggle kernel status every 10s (and early at 5s/10s) to catch Phone Verification / errors fast
                 if (attempt % 2 == 0) {
                     val kStatus = runCatching { fetchKernelStatus(u, t) }.getOrNull()
                     if (kStatus != null) {
@@ -133,16 +152,12 @@ class KaggleLauncherClient {
                         if (failMsg.isNotBlank()) {
                             throw IOException("Kaggle Error: $failMsg")
                         }
-                        if (ks == "error" || ks == "cancelacknowledged") {
-                            throw IOException("Kaggle kernel stopped ($ks). Check kaggle.com/code/$u/$KERNEL_SLUG")
-                        }
-                        if (ks == "complete") {
-                            // Kernel shouldn't complete unless GPU/Internet check failed or it finished early
+                        if (ks == "error" || ks == "cancelacknowledged" || ks == "complete") {
                             val logTail = runCatching { fetchKernelLogTail(u, t) }.getOrDefault("")
                             if (logTail.isNotBlank()) {
-                                throw IOException("Kaggle kernel exited early: $logTail")
+                                throw IOException(logTail)
                             }
-                            throw IOException("Kaggle kernel exited before starting ComfyUI. Check Phone Verification on kaggle.com/settings.")
+                            throw IOException("Kaggle kernel stopped ($ks). Check Phone Verification on kaggle.com/settings.")
                         }
                     }
                 }

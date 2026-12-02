@@ -211,10 +211,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startKaggleGpuAuto() {
         if (_ui.value.launchingKaggle) return
-        val user = _ui.value.kaggleUsernameInput.trim()
+        val user = KaggleLauncherClient.normalizeUsername(_ui.value.kaggleUsernameInput)
         val tok = _ui.value.kaggleTokenInput.trim()
         store.kaggleUsername = user
         store.kaggleToken = tok
+        _ui.update { it.copy(kaggleUsernameInput = user) }
         if (user.isBlank() || tok.isBlank()) {
             _ui.update { it.copy(kaggleStatus = "Error: Kaggle Username & Token (KGAT_...) போடுங்க!") }
             return
@@ -253,10 +254,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun fetchActiveKaggleUrl() {
         if (_ui.value.launchingKaggle) return
-        val user = _ui.value.kaggleUsernameInput.trim()
+        val user = KaggleLauncherClient.normalizeUsername(_ui.value.kaggleUsernameInput)
         val tok = _ui.value.kaggleTokenInput.trim()
         store.kaggleUsername = user
         store.kaggleToken = tok
+        _ui.update { it.copy(kaggleUsernameInput = user) }
         viewModelScope.launch {
             _ui.update { it.copy(launchingKaggle = true, kaggleStatus = "Checking active Kaggle URL...") }
             val res = kaggleLauncher.fetchRelayUrl(user, tok)
