@@ -382,7 +382,7 @@ class ComfyUiClient {
                 put("12", JSONObject().apply {
                     put("class_type", "LoraLoader")
                     put("inputs", JSONObject()
-                        .put("model", modelRef)
+                        .put("model", JSONArray().put("4").put(0))
                         .put("clip", JSONArray().put("4").put(1))
                         .put("lora_name", loraName)
                         .put("strength_model", 0.65)
