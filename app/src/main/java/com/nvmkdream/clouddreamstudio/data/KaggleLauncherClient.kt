@@ -453,6 +453,13 @@ if not os.path.exists(ckpt) or os.path.getsize(ckpt) < 6000000000:
         report("error", error=f"Model download failed (exit {dl.returncode})")
         sys.exit(1)
 
+lora_dir = "/tmp/ComfyUI/models/loras"
+os.makedirs(lora_dir, exist_ok=True)
+lora_path = f"{lora_dir}/SDXL-nidani-indian-woman.safetensors"
+lora_url = "https://huggingface.co/nirbhayfaaya/Lora-Pretrained/resolve/main/SDXL-nidani-indian-woman.safetensors?download=true"
+if not os.path.exists(lora_path) or os.path.getsize(lora_path) < 1000000:
+    report("downloading_model", detail=f"{gpu_name}: Downloading Indian Portrait LoRA...", gpu=gpu_name)
+    subprocess.run(["curl", "-fSL", "-C", "-", "-o", lora_path, lora_url], check=False)
 report("starting_comfyui", detail=f"{gpu_name}: Starting ComfyUI server...", gpu=gpu_name)
 comfy = subprocess.Popen(
     ["python", "main.py", "--listen", "0.0.0.0", "--port", "8188"],

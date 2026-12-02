@@ -152,6 +152,7 @@ class ComfyUiClient {
             stage = "Fetching Checkpoint (/object_info)"
             onStatus("Checking loaded ComfyUI model ($gpuInfo)...")
             ckptName = fetchDefaultCheckpoint(clean)
+            val loraName = runCatching { fetchDefaultIndianLora(clean) }.getOrNull()
 
             val uploadedName = if (sourceImage != null) {
                 stage = "Uploading Source Image (/upload/image)"
@@ -162,6 +163,7 @@ class ComfyUiClient {
             actualSeed = if (seed < 0) (1000..999999999).random().toLong() else seed
             val workflow = buildPhotoWorkflow(
                 ckptName = ckptName,
+                loraName = loraName,
                 prompt = prompt,
                 negativePrompt = negativePrompt,
                 uploadedImageName = uploadedName,
@@ -251,7 +253,8 @@ class ComfyUiClient {
             val log = buildString {
                 appendLine("[COMFYUI CLOUD • $modeLabel]")
                 appendLine("GPU: $gpuInfo")
-                appendLine("Pipeline: $ckptName -> KSampler($sampler, steps=$steps, seed=$actualSeed) -> VAEDecode -> SaveImage")
+                val loraTag = if (loraName != null && !isFlux) " + LoRA($loraName)" else ""
+                appendLine("Pipeline: $ckptName$loraTag -> KSampler($sampler, steps=$steps, seed=$actualSeed) -> VAEDecode -> SaveImage")
                 appendLine("Tunnel: ${tunnelKind(host)} ($host) | DNS=$dnsMode")
                 appendLine("Resolution: ${width}x${height} | Size: ${kb} KB")
                 append("Time: $elapsed ms")
@@ -331,8 +334,26 @@ class ComfyUiClient {
         }
     }
 
+    private fun fetchDefaultIndianLora(cleanUrl: String): String? {
+        val req = Request.Builder().url("$cleanUrl/object_info/LoraLoader").get().build()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            val root = JSONObject(res.body?.string().orEmpty())
+            val arr = root.optJSONObject("LoraLoader")
+                ?.optJSONObject("input")
+                ?.optJSONObject("required")
+                ?.optJSONArray("lora_name")
+                ?.optJSONArray(0) ?: return null
+            val list = buildList {
+                for (i in 0 until arr.length()) add(arr.getString(i))
+            }
+            return list.firstOrNull { "indian" in it.lowercase() || "nidani" in it.lowercase() }
+        }
+    }
+
     private fun buildPhotoWorkflow(
         ckptName: String,
+        loraName: String?,
         prompt: String,
         negativePrompt: String,
         uploadedImageName: String?,
@@ -342,22 +363,39 @@ class ComfyUiClient {
         steps: Int,
         seed: Long
     ): JSONObject {
-        val isFlux = "flux" in ckptName.lowercase()
-        val cfg = if (isFlux) 1.0 else 5.5
+        val lowerCkpt = ckptName.lowercase()
+        val isFlux = "flux" in lowerCkpt
+        val isDistilled = isFlux || "lightning" in lowerCkpt || "turbo" in lowerCkpt || "dmd2" in lowerCkpt
+        val cfg = if (isDistilled) 1.0 else 5.5
         val sampler = if (isFlux) "euler" else "dpmpp_2m"
         val scheduler = if (isFlux) "simple" else "karras"
+        val effectiveNeg = if (isDistilled) "" else negativePrompt.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(8).joinToString(", ")
+        val useLora = !loraName.isNullOrBlank() && !isFlux
+        val modelRef = if (useLora) JSONArray().put("12").put(0) else JSONArray().put("4").put(0)
+        val clipRef = if (useLora) JSONArray().put("12").put(1) else JSONArray().put("4").put(1)
         return JSONObject().apply {
             put("4", JSONObject().apply {
                 put("class_type", "CheckpointLoaderSimple")
                 put("inputs", JSONObject().put("ckpt_name", ckptName))
             })
+            if (useLora) {
+                put("12", JSONObject().apply {
+                    put("class_type", "LoraLoader")
+                    put("inputs", JSONObject()
+                        .put("model", modelRef)
+                        .put("clip", JSONArray().put("4").put(1))
+                        .put("lora_name", loraName)
+                        .put("strength_model", 0.65)
+                        .put("strength_clip", 0.65))
+                })
+            }
             put("6", JSONObject().apply {
                 put("class_type", "CLIPTextEncode")
-                put("inputs", JSONObject().put("text", prompt).put("clip", JSONArray().put("4").put(1)))
+                put("inputs", JSONObject().put("text", prompt).put("clip", clipRef))
             })
             put("7", JSONObject().apply {
                 put("class_type", "CLIPTextEncode")
-                put("inputs", JSONObject().put("text", negativePrompt).put("clip", JSONArray().put("4").put(1)))
+                put("inputs", JSONObject().put("text", effectiveNeg).put("clip", clipRef))
             })
             if (uploadedImageName != null) {
                 put("10", JSONObject().apply {
@@ -386,7 +424,7 @@ class ComfyUiClient {
                     put("sampler_name", sampler)
                     put("scheduler", scheduler)
                     put("denoise", if (uploadedImageName != null) denoise.toDouble().coerceIn(0.15, 0.98) else 1.0)
-                    put("model", JSONArray().put("4").put(0))
+                    put("model", modelRef)
                     put("positive", JSONArray().put("6").put(0))
                     put("negative", JSONArray().put("7").put(0))
                     put("latent_image", JSONArray().put(latentSource).put(0))
