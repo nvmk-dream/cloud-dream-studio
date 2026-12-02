@@ -760,20 +760,43 @@ fun CloudSettingsScreen(
                     }
                     Text(state.kaggleStatus, color = kColor, style = MaterialTheme.typography.bodyMedium)
                 }
-                Button(
-                    onClick = vm::startKaggleGpuAuto,
-                    enabled = !state.launchingKaggle,
-                    modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("start_kaggle_gpu_btn")
-                ) {
-                    Text(
-                        if (state.launchingKaggle) "Starting Kaggle GPU..." else "Start Free Kaggle GPU (Auto-Connect)",
-                        fontWeight = FontWeight.Bold
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = state.kaggleFastGpu,
+                        onClick = { vm.setKaggleFastGpu(true) },
+                        enabled = !state.launchingKaggle,
+                        label = { Text("Fast GPU (Instant)", maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                        modifier = Modifier.weight(1f).testTag("kaggle_fast_gpu_chip")
                     )
+                    FilterChip(
+                        selected = !state.kaggleFastGpu,
+                        onClick = { vm.setKaggleFastGpu(false) },
+                        enabled = !state.launchingKaggle,
+                        label = { Text("T4 x2 (Dual GPU)", maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                        modifier = Modifier.weight(1f).testTag("kaggle_t4x2_gpu_chip")
+                    )
+                }
+                if (state.launchingKaggle) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = vm::cancelKaggleLaunch,
+                            colors = ButtonDefaults.buttonColors(containerColor = RoseError, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("cancel_kaggle_gpu_btn")
+                        ) {
+                            Text("Stop / Cancel", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = vm::startKaggleGpuAuto,
+                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("start_kaggle_gpu_btn")
+                    ) {
+                        Text("Start Free Kaggle GPU (Auto-Connect)", fontWeight = FontWeight.Bold)
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = vm::fetchActiveKaggleUrl,
-                        enabled = !state.launchingKaggle,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("fetch_kaggle_url_btn")
                     ) {

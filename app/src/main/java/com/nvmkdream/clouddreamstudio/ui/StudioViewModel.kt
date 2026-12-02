@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -56,6 +58,7 @@ data class StudioUiState(
     val testingComfy: Boolean = false,
     val kaggleUsernameInput: String = "",
     val kaggleTokenInput: String = "",
+    val kaggleFastGpu: Boolean = true,
     val launchingKaggle: Boolean = false,
     val kaggleStatus: String = "",
     val history: List<GeneratedItem> = emptyList(),
@@ -67,6 +70,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val gradio = GradioSpaceClient()
     private val comfy = ComfyUiClient()
     private val kaggleLauncher = KaggleLauncherClient()
+    private var kaggleLaunchJob: Job? = null
 
     private val _ui = MutableStateFlow(
         StudioUiState(
@@ -75,6 +79,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             comfyUrlInput = store.comfyUrl,
             kaggleUsernameInput = store.kaggleUsername,
             kaggleTokenInput = store.kaggleToken,
+            kaggleFastGpu = store.kaggleFastGpu,
             history = store.loadHistory()
         )
     )
@@ -124,6 +129,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setComfyUrlInput(u: String) = _ui.update { it.copy(comfyUrlInput = u) }
     fun setKaggleUsernameInput(u: String) = _ui.update { it.copy(kaggleUsernameInput = u) }
     fun setKaggleTokenInput(t: String) = _ui.update { it.copy(kaggleTokenInput = t) }
+    fun setKaggleFastGpu(fast: Boolean) {
+        store.kaggleFastGpu = fast
+        _ui.update { it.copy(kaggleFastGpu = fast) }
+    }
 
     fun appendStyleTag(tag: String) {
         _ui.update {
@@ -213,6 +222,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (_ui.value.launchingKaggle) return
         val user = KaggleLauncherClient.normalizeUsername(_ui.value.kaggleUsernameInput)
         val tok = _ui.value.kaggleTokenInput.trim()
+        val fastGpu = _ui.value.kaggleFastGpu
         store.kaggleUsername = user
         store.kaggleToken = tok
         _ui.update { it.copy(kaggleUsernameInput = user) }
@@ -220,50 +230,66 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _ui.update { it.copy(kaggleStatus = "Error: Kaggle Username & Token (KGAT_...) போடுங்க!") }
             return
         }
-        viewModelScope.launch {
-            _ui.update { it.copy(launchingKaggle = true, kaggleStatus = "Starting Kaggle GPU session...") }
-            val res = kaggleLauncher.launchKaggleGpu(user, tok) { msg ->
-                _ui.update { it.copy(kaggleStatus = msg) }
-            }
-            res.fold(
-                onSuccess = { launched ->
-                    store.comfyUrl = launched.url
-                    store.preferredEngine = CloudEngine.COMFY_CLOUD
-                    _ui.update {
-                        it.copy(
-                            launchingKaggle = false,
-                            kaggleStatus = "Connected: ${launched.gpuName}",
-                            comfyUrlInput = launched.url,
-                            engine = CloudEngine.COMFY_CLOUD,
-                            toastMessage = "Kaggle GPU Ready & Auto-Connected!"
-                        )
-                    }
-                    testComfyConnection()
-                },
-                onFailure = { e ->
-                    _ui.update {
-                        it.copy(
-                            launchingKaggle = false,
-                            kaggleStatus = "Error: ${e.message}"
-                        )
-                    }
+        kaggleLaunchJob?.cancel()
+        kaggleLaunchJob = viewModelScope.launch {
+            try {
+                _ui.update { it.copy(launchingKaggle = true, kaggleStatus = "Starting Kaggle GPU session...") }
+                val res = kaggleLauncher.launchKaggleGpu(user, tok, fastGpu = fastGpu) { msg ->
+                    _ui.update { it.copy(kaggleStatus = msg) }
                 }
+                res.fold(
+                    onSuccess = { launched ->
+                        store.comfyUrl = launched.url
+                        store.preferredEngine = CloudEngine.COMFY_CLOUD
+                        _ui.update {
+                            it.copy(
+                                launchingKaggle = false,
+                                kaggleStatus = "Connected: ${launched.gpuName}",
+                                comfyUrlInput = launched.url,
+                                engine = CloudEngine.COMFY_CLOUD,
+                                toastMessage = "Kaggle GPU Ready & Auto-Connected!"
+                            )
+                        }
+                        testComfyConnection()
+                    },
+                    onFailure = { e ->
+                        _ui.update {
+                            it.copy(
+                                launchingKaggle = false,
+                                kaggleStatus = "Error: ${e.message}"
+                            )
+                        }
+                    }
+                )
+            } catch (_: CancellationException) {
+                _ui.update { it.copy(launchingKaggle = false) }
+            }
+        }
+    }
+
+    fun cancelKaggleLaunch() {
+        kaggleLaunchJob?.cancel()
+        kaggleLaunchJob = null
+        _ui.update {
+            it.copy(
+                launchingKaggle = false,
+                kaggleStatus = "Stopped waiting. Active Events-ல் session check பண்ணலாம் அல்லது மீண்டும் Start அழுத்தலாம்."
             )
         }
     }
 
     fun fetchActiveKaggleUrl() {
-        if (_ui.value.launchingKaggle) return
         val user = KaggleLauncherClient.normalizeUsername(_ui.value.kaggleUsernameInput)
         val tok = _ui.value.kaggleTokenInput.trim()
         store.kaggleUsername = user
         store.kaggleToken = tok
         _ui.update { it.copy(kaggleUsernameInput = user) }
         viewModelScope.launch {
-            _ui.update { it.copy(launchingKaggle = true, kaggleStatus = "Checking active Kaggle URL...") }
             val res = kaggleLauncher.fetchRelayUrl(user, tok)
             res.fold(
                 onSuccess = { launched ->
+                    kaggleLaunchJob?.cancel()
+                    kaggleLaunchJob = null
                     store.comfyUrl = launched.url
                     store.preferredEngine = CloudEngine.COMFY_CLOUD
                     _ui.update {
@@ -280,8 +306,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 onFailure = { e ->
                     _ui.update {
                         it.copy(
-                            launchingKaggle = false,
-                            kaggleStatus = "Error: ${e.message}"
+                            toastMessage = e.message ?: "URL ready ஆகவில்லை"
                         )
                     }
                 }

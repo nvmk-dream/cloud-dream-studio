@@ -32,6 +32,10 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("kaggle_token", "")?.trim() ?: ""
         set(value) { prefs.edit().putString("kaggle_token", value.trim()).apply() }
 
+    var kaggleFastGpu: Boolean
+        get() = prefs.getBoolean("kaggle_fast_gpu", true)
+        set(value) { prefs.edit().putBoolean("kaggle_fast_gpu", value).apply() }
+
     fun newOutputFile(prefix: String, ext: String): File =
         File(outputsDir, "${prefix}_${System.currentTimeMillis()}.$ext")
 

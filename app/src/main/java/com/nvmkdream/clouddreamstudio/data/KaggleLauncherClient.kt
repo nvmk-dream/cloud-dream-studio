@@ -1,8 +1,10 @@
 package com.nvmkdream.clouddreamstudio.data
 
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -13,7 +15,9 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
 
 data class KaggleLaunchResult(
     val url: String,
@@ -55,30 +59,37 @@ class KaggleLauncherClient {
     }
 
     suspend fun fetchRelayUrl(username: String, token: String): Result<KaggleLaunchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val u = normalizeUsername(username)
             val t = token.trim()
             if (u.isBlank() || t.isBlank()) throw IllegalArgumentException("Kaggle Username மற்றும் Token இரண்டையும் போடுங்க!")
             val channel = channelFor(u, t)
-            val data = pollRelay(channel) ?: throw IOException("Active Kaggle session இல்லை. முதலில் Start Kaggle GPU அழுத்துங்க.")
+            val data = pollRelay(channel) ?: throw IOException("Active Kaggle session இல்லை. முதலில் Start Free Kaggle GPU அழுத்துங்க.")
             val st = data.optString("status")
             val url = data.optString("url")
             val err = data.optString("error")
             if (st == "error" && err.isNotBlank()) throw IOException(err)
             if (url.startsWith("http")) {
-                KaggleLaunchResult(url = url, gpuName = data.optString("gpu", "Kaggle T4 GPU"))
+                Result.success(KaggleLaunchResult(url = url, gpuName = data.optString("gpu", "Kaggle GPU")))
             } else {
-                throw IOException("Kaggle GPU இன்னும் தயாராகிறது (Status: $st). சிறிது நேரம் கழித்து மீண்டும் try பண்ணுங்க.")
+                val detail = data.optString("detail")
+                val hint = if (detail.isNotBlank()) " ($detail)" else ""
+                throw IOException("Kaggle GPU இன்னும் தயாராகிறது (Status: $st$hint). சிறிது நேரம் கழித்து மீண்டும் try பண்ணுங்க.")
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
     suspend fun launchKaggleGpu(
         username: String,
         token: String,
+        fastGpu: Boolean = true,
         onStatus: (String) -> Unit
     ): Result<KaggleLaunchResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val u = normalizeUsername(username)
             val t = token.trim()
             if (u.isBlank() || t.isBlank()) {
@@ -87,13 +98,16 @@ class KaggleLauncherClient {
 
             val channel = channelFor(u, t)
             val relayUrl = "$RELAY_BASE/$channel"
-            val pushTs = System.currentTimeMillis() - 1000L
+            val runId = UUID.randomUUID().toString().replace("-", "").take(12)
+            val pushTs = System.currentTimeMillis() - 5000L
+            val machineShape = if (fastGpu) "NvidiaTeslaP100" else "NvidiaTeslaT4"
+            val gpuLabel = if (fastGpu) "Fast GPU (16GB)" else "T4 x2"
 
             onStatus("Preparing relay channel...")
-            postRelayState(relayUrl, "dispatching", "Queued on Kaggle GPU...")
+            postRelayState(relayUrl, runId, "dispatching", "Pushing to Kaggle $gpuLabel...")
 
-            onStatus("Pushing GPU runner to Kaggle ($u/$KERNEL_SLUG)...")
-            val scriptText = buildKernelPython(relayUrl)
+            onStatus("Pushing GPU runner ($gpuLabel) to Kaggle ($u/$KERNEL_SLUG)...")
+            val scriptText = buildKernelPython(relayUrl, runId)
             val pushBody = JSONObject().apply {
                 put("slug", "$u/$KERNEL_SLUG")
                 put("newTitle", KERNEL_SLUG)
@@ -103,7 +117,7 @@ class KaggleLauncherClient {
                 put("enableGpu", true)
                 put("enableTpu", false)
                 put("enableInternet", true)
-                put("machineShape", "NvidiaTeslaT4")
+                put("machineShape", machineShape)
                 put("datasetDataSources", JSONArray())
                 put("competitionDataSources", JSONArray())
                 put("kernelDataSources", JSONArray())
@@ -112,39 +126,51 @@ class KaggleLauncherClient {
             }.toString()
 
             pushKernelWithAuth(u, t, pushBody)
-            onStatus("Kaggle GPU session queued! Waiting for GPU boot (~2-4 mins)...")
+            onStatus("Kaggle $gpuLabel queued! Checking worker status...")
 
-            // Wait up to 12 minutes for first-time ComfyUI + RealVisXL V5.0 download
             val startedMs = System.currentTimeMillis()
-            var lastStage = "Queued on Kaggle GPU (~2-4 mins total)..."
-            for (attempt in 1..144) {
+            val maxWaitMs = 15 * 60 * 1000L
+            var lastStage = "Kaggle Queue-வில் உள்ளது ($gpuLabel)..."
+            var sawActiveRun = false
+            var attempt = 0
+
+            while (coroutineContext.isActive && (System.currentTimeMillis() - startedMs) < maxWaitMs) {
                 delay(5000)
+                attempt++
                 val sec = ((System.currentTimeMillis() - startedMs) / 1000L).toInt()
 
                 val relay = runCatching { pollRelay(channel) }.getOrNull()
-                if (relay != null && relay.optLong("updatedAt", 0L) >= pushTs) {
+                val relayRunId = relay?.optString("runId", "").orEmpty()
+                val relayMatches = relay != null && (
+                    relayRunId == runId ||
+                        (relayRunId.isBlank() && relay.optLong("updatedAt", 0L) >= pushTs)
+                    )
+
+                if (relayMatches && relay != null) {
                     val st = relay.optString("status")
                     val detail = relay.optString("detail")
                     val err = relay.optString("error")
                     val url = relay.optString("url")
-                    val gpu = relay.optString("gpu", "Kaggle Tesla T4")
+                    val gpu = relay.optString("gpu", "Kaggle GPU")
 
                     when (st) {
                         "ready" -> if (url.startsWith("http")) {
-                            return@runCatching KaggleLaunchResult(url = url, gpuName = gpu)
+                            return@withContext Result.success(KaggleLaunchResult(url = url, gpuName = gpu))
                         }
                         "error" -> {
                             throw IOException(err.ifBlank { "Kaggle GPU setup failed" })
+                        }
+                        "dispatching" -> {
+                            // Let live Kaggle kernel status refine queued vs running below
                         }
                         else -> if (detail.isNotBlank()) {
                             lastStage = detail
                         }
                     }
                 }
-                onStatus("$lastStage (${sec}s)")
 
-                // Check Kaggle kernel status every 10s (and early at 5s/10s) to catch Phone Verification / errors fast
-                if (attempt % 2 == 0) {
+                // Check Kaggle kernel status every ~10s to track queued vs running and catch crashes quickly
+                if (attempt == 1 || attempt % 2 == 0) {
                     val kStatus = runCatching { fetchKernelStatus(u, t) }.getOrNull()
                     if (kStatus != null) {
                         val ks = kStatus.optString("status").lowercase()
@@ -152,26 +178,51 @@ class KaggleLauncherClient {
                         if (failMsg.isNotBlank()) {
                             throw IOException("Kaggle Error: $failMsg")
                         }
-                        if (ks == "error" || ks == "cancelacknowledged" || ks == "complete") {
-                            val logTail = runCatching { fetchKernelLogTail(u, t) }.getOrDefault("")
-                            if (logTail.isNotBlank()) {
-                                throw IOException(logTail)
+                        when (ks) {
+                            "queued" -> {
+                                sawActiveRun = true
+                                if (lastStage.startsWith("Kaggle Queue") || lastStage.startsWith("Pushing")) {
+                                    lastStage = if (!fastGpu && sec >= 60) {
+                                        "Kaggle T4 x2 Queue busy-ஆக உள்ளது (${sec}s). Fast GPU mode try பண்ணலாம்."
+                                    } else {
+                                        "Kaggle Queue-வில் உள்ளது ($gpuLabel slot-க்கு wait ஆகிறது)..."
+                                    }
+                                }
                             }
-                            throw IOException("Kaggle kernel stopped ($ks). Check Phone Verification on kaggle.com/settings.")
+                            "running" -> {
+                                sawActiveRun = true
+                                if (lastStage.startsWith("Kaggle Queue") || lastStage.startsWith("Pushing")) {
+                                    lastStage = "Kaggle GPU Running! Booting environment..."
+                                }
+                            }
+                            "error", "cancelacknowledged", "complete" -> {
+                                // Ignore brief stale terminal status from an earlier run before Kaggle updates to queued/running
+                                if (sawActiveRun || sec >= 25) {
+                                    val logTail = runCatching { fetchKernelLogTail(u, t) }.getOrDefault("")
+                                    if (logTail.isNotBlank()) {
+                                        throw IOException(logTail)
+                                    }
+                                    throw IOException("Kaggle kernel stopped ($ks). Check Phone Verification or Active Events on kaggle.com.")
+                                }
+                            }
                         }
                     }
                 }
+
+                onStatus("$lastStage (${sec}s)")
             }
 
-            throw IOException("Kaggle startup timed out (12 mins). Check active session or click Check Active URL.")
+            throw IOException("Kaggle startup timed out (15 mins). Active Events check பண்ணுங்க அல்லது Fetch URL அழுத்துங்க.")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
     private fun authHeader(username: String, token: String, forceBasic: Boolean): String {
         val cleanTok = token.trim()
-        return if (!forceBasic && cleanTok.startsWith("KGAT_")) {
-            "Bearer $cleanTok"
-        } else if (!forceBasic && !cleanTok.contains(":")) {
+        return if (!forceBasic && (cleanTok.startsWith("KGAT_") || !cleanTok.contains(":"))) {
             "Bearer $cleanTok"
         } else {
             val pair = "${username.trim()}:$cleanTok"
@@ -206,7 +257,12 @@ class KaggleLauncherClient {
                 .build()
         }
         val err = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
-        if (err.isNotBlank()) throw IOException("Kaggle Push failed: $err")
+        if (err.isNotBlank()) {
+            if (err.contains("Maximum batch GPU session count", ignoreCase = true)) {
+                throw IOException("$err (kaggle.com -> கீழே இடதுபுறம் Active Events-இல் பழைய GPU session-ஐ Stop செய்துவிட்டு try பண்ணுங்க!)")
+            }
+            throw IOException("Kaggle Push failed: $err")
+        }
     }
 
     private fun fetchKernelStatus(username: String, token: String): JSONObject {
@@ -244,8 +300,9 @@ class KaggleLauncherClient {
         return lines.joinToString(" | ").takeLast(280)
     }
 
-    private fun postRelayState(relayUrl: String, status: String, detail: String) {
+    private fun postRelayState(relayUrl: String, runId: String, status: String, detail: String) {
         val body = JSONObject().apply {
+            put("runId", runId)
             put("status", status)
             put("detail", detail)
         }.toString().toRequestBody("application/json".toMediaType())
@@ -264,28 +321,35 @@ class KaggleLauncherClient {
         }
     }
 
-    private fun buildKernelPython(relayUrl: String): String = """
+    private fun buildKernelPython(relayUrl: String, runId: String): String = """
 import os, re, sys, time, json, subprocess, urllib.request
 
 RELAY_URL = "$relayUrl"
+RUN_ID = "$runId"
 
 def report(status, detail="", url="", gpu="", error=""):
     payload = json.dumps({
+        "runId": RUN_ID,
         "status": status,
         "detail": detail,
         "url": url,
         "gpu": gpu,
         "error": error,
     }).encode("utf-8")
-    try:
-        req = urllib.request.Request(
-            RELAY_URL, data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        urllib.request.urlopen(req, timeout=10).read()
-    except Exception as e:
-        print("Relay warn:", e, flush=True)
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(
+                RELAY_URL, data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=25).read()
+            return
+        except Exception as e:
+            if attempt == 2:
+                print("Relay warn:", e, flush=True)
+            else:
+                time.sleep(2)
 
 def run(cmd):
     return subprocess.run(cmd, shell=True, check=True)
@@ -302,7 +366,7 @@ print("GPU:", gpu_name, flush=True)
 report("booting", detail=f"GPU Ready: {gpu_name}. Checking internet...", gpu=gpu_name)
 
 try:
-    urllib.request.urlopen("https://huggingface.co", timeout=8)
+    urllib.request.urlopen("https://huggingface.co", timeout=10)
 except Exception as e:
     msg = f"Kaggle Internet OFF! Phone Verification & Internet ON தேவை: {e}"
     print(msg, flush=True)
@@ -310,17 +374,40 @@ except Exception as e:
     sys.exit(1)
 
 if not os.path.exists("/tmp/ComfyUI"):
-    report("installing", detail=f"{gpu_name}: Cloning ComfyUI & cloudflared...", gpu=gpu_name)
+    report("installing", detail=f"{gpu_name}: Cloning ComfyUI...", gpu=gpu_name)
     run("git clone -q https://github.com/comfyanonymous/ComfyUI /tmp/ComfyUI")
+    report("installing", detail=f"{gpu_name}: Installing ComfyUI packages...", gpu=gpu_name)
     run("pip install -q -r /tmp/ComfyUI/requirements.txt")
 
 if not os.path.exists("/tmp/cloudflared"):
+    report("installing", detail=f"{gpu_name}: Downloading Cloudflare tunnel...", gpu=gpu_name)
     run("curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /tmp/cloudflared")
 
 ckpt = "/tmp/ComfyUI/models/checkpoints/RealVisXL_V5.0_fp16.safetensors"
-if not os.path.exists(ckpt) or os.path.getsize(ckpt) < 1000000000:
-    report("downloading_model", detail=f"{gpu_name}: Downloading RealVisXL V5.0 (~6.5 GB)...", gpu=gpu_name)
-    run(f"curl -fSL -C - -o '{ckpt}' 'https://huggingface.co/SG161222/RealVisXL_V5.0/resolve/main/RealVisXL_V5.0_fp16.safetensors?download=true'")
+model_url = "https://huggingface.co/SG161222/RealVisXL_V5.0/resolve/main/RealVisXL_V5.0_fp16.safetensors?download=true"
+if not os.path.exists(ckpt) or os.path.getsize(ckpt) < 6000000000:
+    expected_bytes = 6938000000
+    try:
+        head_req = urllib.request.Request(model_url, method="HEAD")
+        with urllib.request.urlopen(head_req, timeout=10) as hr:
+            cl = hr.headers.get("Content-Length")
+            if cl and int(cl) > 1000000000:
+                expected_bytes = int(cl)
+    except Exception:
+        pass
+    report("downloading_model", detail=f"{gpu_name}: Downloading RealVisXL V5.0 (0%)...", gpu=gpu_name)
+    dl = subprocess.Popen(["curl", "-fSL", "-C", "-", "-o", ckpt, model_url])
+    while dl.poll() is None:
+        time.sleep(5)
+        if os.path.exists(ckpt):
+            cur = os.path.getsize(ckpt)
+            pct = min(99, int(cur * 100 / expected_bytes))
+            gb_cur = cur / (1024 ** 3)
+            gb_tot = expected_bytes / (1024 ** 3)
+            report("downloading_model", detail=f"{gpu_name}: Downloading RealVisXL V5.0: {pct}% ({gb_cur:.1f}/{gb_tot:.1f} GB)", gpu=gpu_name)
+    if dl.returncode != 0:
+        report("error", error=f"Model download failed (exit {dl.returncode})")
+        sys.exit(1)
 
 report("starting_comfyui", detail=f"{gpu_name}: Starting ComfyUI server...", gpu=gpu_name)
 comfy = subprocess.Popen(
@@ -378,7 +465,7 @@ print("COMFYUI CLOUD URL:", url, flush=True)
 report("ready", detail="Connected!", url=url, gpu=gpu_name)
 
 while tunnel.poll() is None and comfy.poll() is None:
-    time.sleep(90)
+    time.sleep(60)
     report("ready", detail="Active", url=url, gpu=gpu_name)
 """.trimIndent()
 }
