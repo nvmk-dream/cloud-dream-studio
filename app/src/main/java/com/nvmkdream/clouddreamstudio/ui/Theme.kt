@@ -11,7 +11,10 @@ import androidx.compose.ui.unit.sp
 
 val ObsidianBg = Color(0xFF0A0D16)
 val ObsidianSurface = Color(0xFF121727)
-val ObsidianCard = Color(0xFF181F33)
+val ObsidianCard = Color(0xFF0D1426).copy(alpha = 0.56f)
+val GlassCardBorder = Color.White.copy(alpha = 0.24f)
+val GlassInputBg = Color(0xFF090F1E).copy(alpha = 0.50f)
+val GlassBarBg = Color(0xFF0A1020).copy(alpha = 0.60f)
 val VioletAccent = Color(0xFF8B5CF6)
 val CyanAccent = Color(0xFF06B6D4)
 val EmeraldOk = Color(0xFF10B981)
@@ -30,10 +33,10 @@ private val StudioColorScheme = darkColorScheme(
     background = ObsidianBg,
     onBackground = Color(0xFFF8FAFC),
     surface = ObsidianSurface,
-    onSurface = Color(0xFFF1F5F9),
-    surfaceVariant = ObsidianCard,
-    onSurfaceVariant = Color(0xFF94A3B8),
-    outline = Color(0xFF2E3856),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF141C32),
+    onSurfaceVariant = Color(0xFFCBD5E1),
+    outline = Color(0xFF475569),
     error = RoseError
 )
 

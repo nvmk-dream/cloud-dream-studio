@@ -101,14 +101,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val STYLE_TAGS = listOf(
-    "DSLR 85mm f/1.4" to "shot on 85mm DSLR f/1.4, shallow depth of field, natural creamy bokeh",
-    "South Indian Glam" to "photorealistic South Indian woman, natural skin texture, subtle skin pores, silk saree",
-    "Golden Hour" to "warm golden hour sunlight, natural rim light, cinematic film tones",
-    "Studio Portrait" to "soft studio key light, editorial fashion photography, sharp eyes",
-    "Ultra Sharp 4K" to "RAW photo, ultra detailed skin texture, realistic hair strands, authentic photography"
-)
-
 private val MOTION_PRESETS = listOf(
     "Gentle Smile & Breeze" to "natural gentle smile, soft breeze blowing hair and saree pallu, subtle eye blink, smooth realistic camera",
     "Slow Cinematic Turn" to "slow graceful head turn toward camera, natural breathing, shallow depth of field",
@@ -206,6 +198,7 @@ fun PhotoStudioScreen(
         if (state.photoMode == PhotoMode.PHOTO_TO_PHOTO) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                border = BorderStroke(1.dp, GlassCardBorder),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -243,40 +236,7 @@ fun PhotoStudioScreen(
             }
         }
 
-        // Quick Realism Tags
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            STYLE_TAGS.forEach { (label, tags) ->
-                OutlinedButton(
-                    onClick = { vm.appendStyleTag(tags) },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("+ $label", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-
-        OutlinedTextField(
-            value = state.prompt,
-            onValueChange = vm::setPrompt,
-            label = { Text("Prompt (என்ன Photo வேண்டும் என்று எழுதுங்க)") },
-            placeholder = { Text("e.g. Portrait of a smiling young woman in navy silk saree under garden tree, 85mm DSLR...") },
-            minLines = 3,
-            maxLines = 6,
-            modifier = Modifier.fillMaxWidth().testTag("photo_prompt_input")
-        )
-
-        if (state.engine == CloudEngine.COMFY_CLOUD) {
-            OutlinedTextField(
-                value = state.negativePrompt,
-                onValueChange = vm::setNegativePrompt,
-                label = { Text("Negative Prompt") },
-                maxLines = 2,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        PromptSectionCard(state = state, vm = vm)
 
         // Aspect Ratio
         if (state.photoMode == PhotoMode.TEXT_TO_PHOTO) {
@@ -310,6 +270,7 @@ fun PhotoStudioScreen(
                 label = { Text("Seed (Optional)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
+                colors = glassTextFieldColors(),
                 modifier = Modifier.width(130.dp)
             )
         }
@@ -339,6 +300,7 @@ fun PhotoStudioScreen(
         state.latestPhotoPath?.takeIf { File(it).exists() }?.let { path ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                border = BorderStroke(1.dp, GlassCardBorder),
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -432,6 +394,7 @@ fun VideoStudioScreen(
         // Source Photo Card
         Card(
             colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+            border = BorderStroke(1.dp, GlassCardBorder),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -473,6 +436,7 @@ fun VideoStudioScreen(
             label = { Text("Motion Prompt (Video-வில் என்ன அசைவு வேண்டும்)") },
             minLines = 2,
             maxLines = 4,
+            colors = glassTextFieldColors(),
             modifier = Modifier.fillMaxWidth().testTag("video_prompt_input")
         )
 
@@ -507,7 +471,7 @@ fun VideoStudioScreen(
         }
 
         state.latestVideoPath?.takeIf { File(it).exists() }?.let { vPath ->
-            Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), shape = RoundedCornerShape(18.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     VideoPlayerBox(filePath = vPath)
                     Button(
@@ -691,7 +655,7 @@ fun CloudSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. HuggingFace Token Card
-        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), shape = RoundedCornerShape(18.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("1. HuggingFace Token (Free ZeroGPU A10G)", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -703,6 +667,7 @@ fun CloudSettingsScreen(
                     value = state.hfTokenInput,
                     onValueChange = vm::setHfTokenInput,
                     label = { Text("HuggingFace Access Token (hf_...)") },
+                    colors = glassTextFieldColors(),
                     visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showToken = !showToken }) {
@@ -729,7 +694,7 @@ fun CloudSettingsScreen(
         }
 
         // 2. Free Kaggle / Colab ComfyUI URL Card
-        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), shape = RoundedCornerShape(18.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("2. Kaggle / Colab ComfyUI URL (Unlimited & 100% Uncensored)", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -742,6 +707,7 @@ fun CloudSettingsScreen(
                     onValueChange = vm::setComfyUrlInput,
                     label = { Text("https://xxxx.trycloudflare.com") },
                     singleLine = true,
+                    colors = glassTextFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("comfy_url_input")
                 )
                 if (state.comfyStatus.isNotBlank()) {
@@ -787,7 +753,7 @@ fun CloudSettingsScreen(
 
         // 3. 1-Tap Auto-Start Kaggle GPU Card (No Chrome Needed)
         var showKaggleToken by remember { mutableStateOf(false) }
-        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), shape = RoundedCornerShape(18.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("3. 1-Tap Auto-Start Kaggle GPU (30 hrs/week Free)", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -800,12 +766,14 @@ fun CloudSettingsScreen(
                     onValueChange = vm::setKaggleUsernameInput,
                     label = { Text("Kaggle Username or Profile URL") },
                     singleLine = true,
+                    colors = glassTextFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("kaggle_username_input")
                 )
                 OutlinedTextField(
                     value = state.kaggleTokenInput,
                     onValueChange = vm::setKaggleTokenInput,
                     label = { Text("Kaggle API Token (KGAT_...)") },
+                    colors = glassTextFieldColors(),
                     visualTransformation = if (showKaggleToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showKaggleToken = !showKaggleToken }) {

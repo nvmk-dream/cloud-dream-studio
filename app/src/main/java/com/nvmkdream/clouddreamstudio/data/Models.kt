@@ -114,3 +114,9 @@ class TelemetryException(
     val telemetryLog: String,
     cause: Throwable? = null
 ) : java.io.IOException(message, cause)
+
+data class PromptChip(
+    val label: String,
+    val tag: String,
+    val isCustom: Boolean = false
+)

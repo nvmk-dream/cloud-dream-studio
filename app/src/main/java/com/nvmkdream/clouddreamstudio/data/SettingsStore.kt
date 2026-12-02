@@ -36,6 +36,58 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("kaggle_fast_gpu", true)
         set(value) { prefs.edit().putBoolean("kaggle_fast_gpu", value).apply() }
 
+    var savedPrompt: String
+        get() = prefs.getString("last_prompt", "") ?: ""
+        set(value) { prefs.edit().putString("last_prompt", value).apply() }
+
+    var savedNegativePrompt: String
+        get() = prefs.getString(
+            "last_negative_prompt",
+            "blurry, deformed hands, extra fingers, plastic skin, watermark, low quality"
+        ) ?: "blurry, deformed hands, extra fingers, plastic skin, watermark, low quality"
+        set(value) { prefs.edit().putString("last_negative_prompt", value).apply() }
+
+    var savedMotionPrompt: String
+        get() = prefs.getString(
+            "last_motion_prompt",
+            "natural gentle smile, soft breeze moving hair and saree pallu, cinematic DSLR depth of field, smooth natural motion"
+        ) ?: "natural gentle smile, soft breeze moving hair and saree pallu, cinematic DSLR depth of field, smooth natural motion"
+        set(value) { prefs.edit().putString("last_motion_prompt", value).apply() }
+
+    fun loadCustomPromptChips(): List<PromptChip> = loadChipList("custom_prompt_chips_v2")
+    fun saveCustomPromptChips(list: List<PromptChip>) = saveChipList("custom_prompt_chips_v2", list)
+
+    fun loadCustomNegativeChips(): List<PromptChip> = loadChipList("custom_negative_chips_v1")
+    fun saveCustomNegativeChips(list: List<PromptChip>) = saveChipList("custom_negative_chips_v1", list)
+
+    private fun loadChipList(key: String): List<PromptChip> {
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val tag = o.optString("tag").trim()
+                    val label = o.optString("label").trim().ifBlank { tag }
+                    if (tag.isNotBlank()) add(PromptChip(label = label, tag = tag, isCustom = true))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveChipList(key: String, list: List<PromptChip>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(
+                JSONObject().apply {
+                    put("label", it.label)
+                    put("tag", it.tag)
+                }
+            )
+        }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
     fun newOutputFile(prefix: String, ext: String): File =
         File(outputsDir, "${prefix}_${System.currentTimeMillis()}.$ext")
 

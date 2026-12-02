@@ -14,6 +14,8 @@ import com.nvmkdream.clouddreamstudio.data.HfVideoModel
 import com.nvmkdream.clouddreamstudio.data.KaggleLauncherClient
 import com.nvmkdream.clouddreamstudio.data.MediaType
 import com.nvmkdream.clouddreamstudio.data.PhotoMode
+import com.nvmkdream.clouddreamstudio.data.PromptChip
+import com.nvmkdream.clouddreamstudio.data.PromptPresets
 import com.nvmkdream.clouddreamstudio.data.SettingsStore
 import com.nvmkdream.clouddreamstudio.data.TelemetryException
 import com.nvmkdream.clouddreamstudio.util.MediaSaver
@@ -68,6 +70,8 @@ data class StudioUiState(
     val kaggleStatus: String = "",
     val latestCloudLog: String = "",
     val latestCloudLogIsError: Boolean = false,
+    val customPromptChips: List<PromptChip> = emptyList(),
+    val customNegativeChips: List<PromptChip> = emptyList(),
     val history: List<GeneratedItem> = emptyList(),
     val toastMessage: String? = null
 )
@@ -82,11 +86,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _ui = MutableStateFlow(
         StudioUiState(
             engine = store.preferredEngine,
+            prompt = store.savedPrompt,
+            negativePrompt = store.savedNegativePrompt,
+            motionPrompt = store.savedMotionPrompt,
             hfTokenInput = store.hfToken,
             comfyUrlInput = store.comfyUrl,
             kaggleUsernameInput = store.kaggleUsername,
             kaggleTokenInput = store.kaggleToken,
             kaggleFastGpu = store.kaggleFastGpu,
+            customPromptChips = store.loadCustomPromptChips(),
+            customNegativeChips = store.loadCustomNegativeChips(),
             history = store.loadHistory()
         )
     )
@@ -126,12 +135,94 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setHfVideoModel(model: HfVideoModel) = _ui.update { it.copy(hfVideoModel = model) }
     fun setAspect(aspect: AspectPreset) = _ui.update { it.copy(aspect = aspect) }
-    fun setPrompt(text: String) = _ui.update { it.copy(prompt = text) }
-    fun setNegativePrompt(text: String) = _ui.update { it.copy(negativePrompt = text) }
+    fun setPrompt(text: String) {
+        store.savedPrompt = text
+        _ui.update { it.copy(prompt = text) }
+    }
+
+    fun setNegativePrompt(text: String) {
+        store.savedNegativePrompt = text
+        _ui.update { it.copy(negativePrompt = text) }
+    }
+
     fun setSteps(steps: Int) = _ui.update { it.copy(steps = steps) }
     fun setSeedInput(seed: String) = _ui.update { it.copy(seedInput = seed.filter { ch -> ch.isDigit() }) }
     fun setDenoise(d: Float) = _ui.update { it.copy(denoise = d) }
-    fun setMotionPrompt(text: String) = _ui.update { it.copy(motionPrompt = text) }
+
+    fun setMotionPrompt(text: String) {
+        store.savedMotionPrompt = text
+        _ui.update { it.copy(motionPrompt = text) }
+    }
+
+    fun toggleShotSizeChip(tag: String) {
+        _ui.update {
+            val updated = PromptPresets.toggleExclusiveGroupTag(it.prompt, PromptPresets.SHOT_SIZE_TAGS, tag)
+            store.savedPrompt = updated
+            it.copy(prompt = updated)
+        }
+    }
+
+    fun togglePromptChip(tag: String) {
+        _ui.update {
+            val updated = PromptPresets.toggleTag(it.prompt, tag)
+            store.savedPrompt = updated
+            it.copy(prompt = updated)
+        }
+    }
+
+    fun addCustomPromptChip(label: String, tag: String) {
+        val cleanTag = tag.trim()
+        if (cleanTag.isBlank()) return
+        val cleanLabel = label.trim().ifBlank { cleanTag }
+        val current = store.loadCustomPromptChips().toMutableList()
+        if (current.none { it.tag.equals(cleanTag, ignoreCase = true) }) {
+            current.add(0, PromptChip(label = cleanLabel, tag = cleanTag, isCustom = true))
+            store.saveCustomPromptChips(current)
+        }
+        _ui.update {
+            it.copy(
+                customPromptChips = current,
+                toastMessage = "Added '$cleanLabel' (tap × or long-press to remove)"
+            )
+        }
+    }
+
+    fun deleteCustomPromptChip(tag: String) {
+        val updated = store.loadCustomPromptChips().filterNot { it.tag.equals(tag, ignoreCase = true) }
+        store.saveCustomPromptChips(updated)
+        _ui.update { it.copy(customPromptChips = updated, toastMessage = "Custom chip removed") }
+    }
+
+    fun toggleNegativeChip(tag: String) {
+        _ui.update {
+            val updated = PromptPresets.toggleTag(it.negativePrompt, tag)
+            store.savedNegativePrompt = updated
+            it.copy(negativePrompt = updated)
+        }
+    }
+
+    fun addCustomNegativeChip(label: String, tag: String) {
+        val cleanTag = tag.trim()
+        if (cleanTag.isBlank()) return
+        val cleanLabel = label.trim().ifBlank { cleanTag }
+        val current = store.loadCustomNegativeChips().toMutableList()
+        if (current.none { it.tag.equals(cleanTag, ignoreCase = true) }) {
+            current.add(0, PromptChip(label = cleanLabel, tag = cleanTag, isCustom = true))
+            store.saveCustomNegativeChips(current)
+        }
+        _ui.update {
+            it.copy(
+                customNegativeChips = current,
+                toastMessage = "Added negative '$cleanLabel' (tap × or long-press to remove)"
+            )
+        }
+    }
+
+    fun deleteCustomNegativeChip(tag: String) {
+        val updated = store.loadCustomNegativeChips().filterNot { it.tag.equals(tag, ignoreCase = true) }
+        store.saveCustomNegativeChips(updated)
+        _ui.update { it.copy(customNegativeChips = updated, toastMessage = "Negative chip removed") }
+    }
     fun setVideoDuration(sec: Float) = _ui.update { it.copy(videoDuration = sec) }
     fun setHfTokenInput(t: String) = _ui.update { it.copy(hfTokenInput = t) }
     fun setComfyUrlInput(u: String) = _ui.update { it.copy(comfyUrlInput = u) }
@@ -142,13 +233,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _ui.update { it.copy(kaggleFastGpu = fast) }
     }
 
-    fun appendStyleTag(tag: String) {
-        _ui.update {
-            val cur = it.prompt.trim()
-            if (cur.contains(tag, ignoreCase = true)) it
-            else it.copy(prompt = if (cur.isEmpty()) tag else "$cur, $tag")
-        }
-    }
+    fun appendStyleTag(tag: String) = togglePromptChip(tag)
 
     fun setImg2ImgUri(uri: Uri) {
         val file = MediaSaver.copyUriToCacheFile(getApplication(), uri, "img2img_${System.currentTimeMillis()}.jpg")
@@ -412,11 +497,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             _ui.update { it.copy(isGeneratingPhoto = true, photoStatus = "Starting Cloud GPU...") }
+            val effectiveNegative = if (PromptPresets.hasWideFraming(prompt)) {
+                PromptPresets.mergeTags(st.negativePrompt, "close-up, headshot, cropped face, portrait crop")
+            } else {
+                st.negativePrompt
+            }
             val res = if (st.engine == CloudEngine.COMFY_CLOUD) {
                 comfy.generatePhoto(
                     baseUrl = store.comfyUrl,
                     prompt = prompt,
-                    negativePrompt = st.negativePrompt,
+                    negativePrompt = effectiveNegative,
                     sourceImage = if (st.photoMode == PhotoMode.PHOTO_TO_PHOTO) st.img2ImgSourcePath?.let(::File) else null,
                     denoise = st.denoise,
                     width = st.aspect.width,
