@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.nvmkdream.clouddreamstudio.data.AspectPreset
 import com.nvmkdream.clouddreamstudio.data.CloudEngine
 import com.nvmkdream.clouddreamstudio.data.ComfyUiClient
+import com.nvmkdream.clouddreamstudio.data.KaggleLauncherClient
 import com.nvmkdream.clouddreamstudio.data.GeneratedItem
 import com.nvmkdream.clouddreamstudio.data.GradioSpaceClient
 import com.nvmkdream.clouddreamstudio.data.HfPhotoModel
@@ -53,6 +54,10 @@ data class StudioUiState(
     val comfyUrlInput: String = "",
     val comfyStatus: String = "",
     val testingComfy: Boolean = false,
+    val kaggleUsernameInput: String = "",
+    val kaggleTokenInput: String = "",
+    val launchingKaggle: Boolean = false,
+    val kaggleStatus: String = "",
     val history: List<GeneratedItem> = emptyList(),
     val toastMessage: String? = null
 )
@@ -114,6 +119,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setVideoDuration(sec: Float) = _ui.update { it.copy(videoDuration = sec) }
     fun setHfTokenInput(t: String) = _ui.update { it.copy(hfTokenInput = t) }
     fun setComfyUrlInput(u: String) = _ui.update { it.copy(comfyUrlInput = u) }
+    fun setKaggleUsernameInput(u: String) = _ui.update { it.copy(kaggleUsernameInput = u) }
+    fun setKaggleTokenInput(t: String) = _ui.update { it.copy(kaggleTokenInput = t) }
 
     fun appendStyleTag(tag: String) {
         _ui.update {
@@ -193,9 +200,88 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun saveAndTestComfyUrl() {
-        val url = _ui.value.comfyUrlInput.trim().trimEnd('/')
+        val url = ComfyUiClient.normalizeUrl(_ui.value.comfyUrlInput)
         store.comfyUrl = url
+        _ui.update { it.copy(comfyUrlInput = url) }
         testComfyConnection()
+    }
+
+    fun startKaggleGpuAuto() {
+        if (_ui.value.launchingKaggle) return
+        val user = _ui.value.kaggleUsernameInput.trim()
+        val tok = _ui.value.kaggleTokenInput.trim()
+        store.kaggleUsername = user
+        store.kaggleToken = tok
+        if (user.isBlank() || tok.isBlank()) {
+            _ui.update { it.copy(kaggleStatus = "Error: Kaggle Username & Token (KGAT_...) போடுங்க!") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(launchingKaggle = true, kaggleStatus = "Starting Kaggle GPU session...") }
+            val res = kaggleLauncher.launchKaggleGpu(user, tok) { msg ->
+                _ui.update { it.copy(kaggleStatus = msg) }
+            }
+            res.fold(
+                onSuccess = { launched ->
+                    store.comfyUrl = launched.url
+                    store.preferredEngine = CloudEngine.COMFY_CLOUD
+                    _ui.update {
+                        it.copy(
+                            launchingKaggle = false,
+                            kaggleStatus = "Connected: ${launched.gpuName}",
+                            comfyUrlInput = launched.url,
+                            engine = CloudEngine.COMFY_CLOUD,
+                            toastMessage = "Kaggle GPU Ready & Auto-Connected!"
+                        )
+                    }
+                    testComfyConnection()
+                },
+                onFailure = { e ->
+                    _ui.update {
+                        it.copy(
+                            launchingKaggle = false,
+                            kaggleStatus = "Error: ${e.message}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun fetchActiveKaggleUrl() {
+        if (_ui.value.launchingKaggle) return
+        val user = _ui.value.kaggleUsernameInput.trim()
+        val tok = _ui.value.kaggleTokenInput.trim()
+        store.kaggleUsername = user
+        store.kaggleToken = tok
+        viewModelScope.launch {
+            _ui.update { it.copy(launchingKaggle = true, kaggleStatus = "Checking active Kaggle URL...") }
+            val res = kaggleLauncher.fetchRelayUrl(user, tok)
+            res.fold(
+                onSuccess = { launched ->
+                    store.comfyUrl = launched.url
+                    store.preferredEngine = CloudEngine.COMFY_CLOUD
+                    _ui.update {
+                        it.copy(
+                            launchingKaggle = false,
+                            kaggleStatus = "Found: ${launched.gpuName}",
+                            comfyUrlInput = launched.url,
+                            engine = CloudEngine.COMFY_CLOUD,
+                            toastMessage = "Kaggle ComfyUI URL Connected!"
+                        )
+                    }
+                    testComfyConnection()
+                },
+                onFailure = { e ->
+                    _ui.update {
+                        it.copy(
+                            launchingKaggle = false,
+                            kaggleStatus = "Error: ${e.message}"
+                        )
+                    }
+                }
+            )
+        }
     }
 
     private fun testComfyConnection() {

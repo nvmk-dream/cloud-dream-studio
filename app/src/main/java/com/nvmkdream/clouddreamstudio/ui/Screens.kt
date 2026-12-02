@@ -663,7 +663,7 @@ fun CloudSettingsScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("2. Kaggle / Colab ComfyUI URL (Unlimited & 100% Uncensored)", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "ZeroGPU limit முடிந்தாலோ அல்லது 100% uncensored NSFW models தேவைப்பட்டாலோ, Kaggle (30 hrs/week Free!) notebook run பண்ணி கிடைக்கும் trycloudflare.com URL-ஐ இங்கே போடுங்க.",
+                    "ZeroGPU limit முடிந்தாலோ அல்லது 100% uncensored NSFW models தேவைப்பட்டாலோ, Colab அல்லது Kaggle notebook run பண்ணி கிடைக்கும் trycloudflare.com URL-ஐ இங்கே போடுங்க.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -675,7 +675,12 @@ fun CloudSettingsScreen(
                     modifier = Modifier.fillMaxWidth().testTag("comfy_url_input")
                 )
                 if (state.comfyStatus.isNotBlank()) {
-                    Text(state.comfyStatus, color = if (state.comfyStatus.startsWith("Online")) EmeraldOk else CyanAccent)
+                    val statusColor = when {
+                        state.comfyStatus.startsWith("Online") -> EmeraldOk
+                        state.comfyStatus.startsWith("Offline") -> RoseError
+                        else -> CyanAccent
+                    }
+                    Text(state.comfyStatus, color = statusColor, style = MaterialTheme.typography.bodyMedium)
                 }
                 Button(
                     onClick = vm::saveAndTestComfyUrl,
@@ -685,14 +690,100 @@ fun CloudSettingsScreen(
                 ) {
                     Text(if (state.testingComfy) "Checking Cloud GPU..." else "Save & Test ComfyUI GPU", fontWeight = FontWeight.Bold)
                 }
-                OutlinedButton(
-                    onClick = {
-                        val uri = Uri.parse("https://github.com/nvmk-dream/cloud-dream-studio/blob/main/cloud-notebook/Kaggle_Colab_ComfyUI_Setup.ipynb")
-                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val uri = Uri.parse("https://colab.research.google.com/github/nvmk-dream/cloud-dream-studio/blob/main/cloud-notebook/Kaggle_Colab_ComfyUI_Setup.ipynb")
+                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        },
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("open_colab_btn")
+                    ) {
+                        Text("Open Google Colab", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val uri = Uri.parse("https://github.com/nvmk-dream/cloud-dream-studio/blob/main/cloud-notebook/Kaggle_Colab_ComfyUI_Setup.ipynb")
+                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        },
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("open_notebook_guide_btn")
+                    ) {
+                        Text("Notebook Guide", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        // 3. 1-Tap Auto-Start Kaggle GPU Card (No Chrome Needed)
+        var showKaggleToken by remember { mutableStateOf(false) }
+        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("3. 1-Tap Auto-Start Kaggle GPU (30 hrs/week Free)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Browser open பண்ணாமலேயே App உள்ளிருந்தே Kaggle GPU T4 x2-ஐ start செய்து auto-connect பண்ணலாம். (குறிப்பு: Kaggle Settings-இல் ஒரு முறை Phone Number Verify செய்திருக்க வேண்டும்).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = state.kaggleUsernameInput,
+                    onValueChange = vm::setKaggleUsernameInput,
+                    label = { Text("Kaggle Username (e.g. nvmksmanikandan)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("kaggle_username_input")
+                )
+                OutlinedTextField(
+                    value = state.kaggleTokenInput,
+                    onValueChange = vm::setKaggleTokenInput,
+                    label = { Text("Kaggle API Token (KGAT_...)") },
+                    visualTransformation = if (showKaggleToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showKaggleToken = !showKaggleToken }) {
+                            Icon(
+                                if (showKaggleToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle Kaggle token visibility"
+                            )
+                        }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("kaggle_token_input")
+                )
+                if (state.launchingKaggle) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CyanAccent)
+                }
+                if (state.kaggleStatus.isNotBlank()) {
+                    val kColor = when {
+                        state.kaggleStatus.startsWith("Connected") || state.kaggleStatus.startsWith("Found") -> EmeraldOk
+                        state.kaggleStatus.startsWith("Error") -> RoseError
+                        else -> CyanAccent
+                    }
+                    Text(state.kaggleStatus, color = kColor, style = MaterialTheme.typography.bodyMedium)
+                }
+                Button(
+                    onClick = vm::startKaggleGpuAuto,
+                    enabled = !state.launchingKaggle,
+                    modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("start_kaggle_gpu_btn")
                 ) {
-                    Text("Open Free Kaggle / Colab Notebook Setup Guide")
+                    Text(
+                        if (state.launchingKaggle) "Starting Kaggle GPU..." else "Start Free Kaggle GPU (Auto-Connect)",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = vm::fetchActiveKaggleUrl,
+                        enabled = !state.launchingKaggle,
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("fetch_kaggle_url_btn")
+                    ) {
+                        Text("Check Active URL", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val uri = Uri.parse("https://www.kaggle.com/settings")
+                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        },
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("open_kaggle_settings_btn")
+                    ) {
+                        Text("Kaggle Settings", maxLines = 1)
+                    }
                 }
             }
         }

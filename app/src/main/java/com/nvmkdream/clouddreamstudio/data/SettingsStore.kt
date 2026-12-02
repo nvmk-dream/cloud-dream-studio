@@ -24,6 +24,14 @@ class SettingsStore(context: Context) {
         }.getOrDefault(CloudEngine.HF_ZEROGPU)
         set(value) { prefs.edit().putString("engine", value.name).apply() }
 
+    var kaggleUsername: String
+        get() = prefs.getString("kaggle_username", "")?.trim() ?: ""
+        set(value) { prefs.edit().putString("kaggle_username", value.trim()).apply() }
+
+    var kaggleToken: String
+        get() = prefs.getString("kaggle_token", "")?.trim() ?: ""
+        set(value) { prefs.edit().putString("kaggle_token", value.trim()).apply() }
+
     fun newOutputFile(prefix: String, ext: String): File =
         File(outputsDir, "${prefix}_${System.currentTimeMillis()}.$ext")
 

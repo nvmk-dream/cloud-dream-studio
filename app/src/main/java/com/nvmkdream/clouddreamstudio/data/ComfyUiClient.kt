@@ -18,6 +18,18 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class ComfyUiClient {
+    companion object {
+        fun normalizeUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isBlank()) return ""
+            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
+    }
+
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -26,12 +38,17 @@ class ComfyUiClient {
         .build()
 
     suspend fun testConnection(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
-        val clean = baseUrl.trim().trimEnd('/')
+        val clean = normalizeUrl(baseUrl)
         if (!clean.startsWith("http")) return@withContext Result.failure(IllegalArgumentException("Invalid URL"))
         runCatching {
             val req = Request.Builder().url("$clean/system_stats").get().build()
             client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
+                if (!res.isSuccessful) {
+                    if (res.code == 502 || res.code == 503) {
+                        throw IOException("HTTP ${res.code} — Colab/Kaggle-இல் ComfyUI server இன்னும் start ஆகவில்லை அல்லது GPU OFF நிலையில் உள்ளது (20s கழித்து Retry செய்யுங்கள்)")
+                    }
+                    throw IOException("HTTP ${res.code}")
+                }
                 val json = JSONObject(res.body?.string().orEmpty())
                 val devices = json.optJSONArray("devices")
                 if (devices != null && devices.length() > 0) {
