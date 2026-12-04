@@ -497,15 +497,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             _ui.update { it.copy(isGeneratingPhoto = true, photoStatus = "Starting Cloud GPU...") }
-            val effectiveNegative = if (PromptPresets.hasWideFraming(prompt)) {
-                PromptPresets.mergeTags(st.negativePrompt, "close-up, headshot, cropped face, portrait crop")
+            val dressExpanded = PromptPresets.expandDressStylePhysics(prompt, st.negativePrompt)
+            val effectivePrompt = dressExpanded.prompt
+            val effectiveNegative = if (PromptPresets.hasWideFraming(effectivePrompt)) {
+                PromptPresets.mergeTags(dressExpanded.negativePrompt, "close-up, headshot, cropped face, portrait crop")
             } else {
-                st.negativePrompt
+                dressExpanded.negativePrompt
             }
             val res = if (st.engine == CloudEngine.COMFY_CLOUD) {
                 comfy.generatePhoto(
                     baseUrl = store.comfyUrl,
-                    prompt = prompt,
+                    prompt = effectivePrompt,
                     negativePrompt = effectiveNegative,
                     sourceImage = if (st.photoMode == PhotoMode.PHOTO_TO_PHOTO) st.img2ImgSourcePath?.let(::File) else null,
                     denoise = st.denoise,
@@ -520,7 +522,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 if (st.photoMode == PhotoMode.PHOTO_TO_PHOTO) {
                     gradio.generatePhotoToPhoto(
                         sourceImage = File(st.img2ImgSourcePath!!),
-                        prompt = prompt,
+                        prompt = effectivePrompt,
                         steps = st.steps,
                         seed = seed,
                         hfToken = store.hfToken,
@@ -530,7 +532,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     gradio.generateTextToPhoto(
                         model = st.hfPhotoModel,
-                        prompt = prompt,
+                        prompt = effectivePrompt,
                         aspect = st.aspect,
                         steps = st.steps,
                         seed = seed,
@@ -591,13 +593,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val motion = st.motionPrompt.trim().ifBlank { "smooth natural motion, realistic subtle smile" }
         val outFile = store.newOutputFile("video", "mp4")
 
+        val videoExpanded = PromptPresets.expandVideoMotionDressPhysics(motion, st.negativePrompt)
         viewModelScope.launch {
             _ui.update { it.copy(isGeneratingVideo = true, videoStatus = "Starting Video Cloud GPU...") }
             val res = gradio.generatePhotoToVideo(
                 model = st.hfVideoModel,
                 sourceImage = File(srcPath),
-                motionPrompt = motion,
-                negativePrompt = st.negativePrompt,
+                motionPrompt = videoExpanded.prompt,
+                negativePrompt = videoExpanded.negativePrompt,
                 durationSeconds = st.videoDuration,
                 hfToken = store.hfToken,
                 outFile = outFile,

@@ -80,6 +80,7 @@ fun PromptSectionCard(
     var pendingDeleteNegChip by remember { mutableStateOf<PromptChip?>(null) }
 
     val wideActive = remember(state.prompt) { PromptPresets.hasWideFraming(state.prompt) }
+    val dressFoldActive = remember(state.prompt) { PromptPresets.hasDressTuckCue(state.prompt) }
     val posTokens = remember(state.prompt) { PromptPresets.estimateClipTokens(state.prompt) }
     val posLimit = if (posTokens <= 75) 75 else ((posTokens - 1) / 75 + 1) * 75
     val posChunkNum = ((maxOf(1, posTokens) - 1) / 75) + 1
@@ -114,17 +115,31 @@ fun PromptSectionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Shot Size (Framing)", style = MaterialTheme.typography.labelMedium, color = CyanAccent, fontWeight = FontWeight.Bold)
-                if (wideActive) {
-                    Text(
-                        "Wide Guard ON",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EmeraldOk,
-                        modifier = Modifier
-                            .background(EmeraldOk.copy(alpha = 0.16f), RoundedCornerShape(50))
-                            .border(1.dp, EmeraldOk.copy(alpha = 0.45f), RoundedCornerShape(50))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (dressFoldActive) {
+                        Text(
+                            "Dress Fold Guard ON",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFFDE047),
+                            modifier = Modifier
+                                .background(Color(0xFFF59E0B).copy(alpha = 0.22f), RoundedCornerShape(50))
+                                .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.55f), RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (wideActive) {
+                        Text(
+                            "Wide Guard ON",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmeraldOk,
+                            modifier = Modifier
+                                .background(EmeraldOk.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                .border(1.dp, EmeraldOk.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
             Row(
@@ -318,6 +333,13 @@ fun PromptSectionCard(
                 modifier = Modifier.fillMaxWidth().testTag("photo_negative_input")
             )
 
+            if (dressFoldActive) {
+                Text(
+                    "Auto Dress Fold Guard ON: natural tucked saree/nighty/pavadai folds preserved; cut skirt auto-blocked.",
+                    fontSize = 11.sp,
+                    color = Color(0xFFFDE047)
+                )
+            }
             if (wideActive) {
                 Text(
                     "Auto Wide Guard active: close-up & headshot auto-excluded during generation.",

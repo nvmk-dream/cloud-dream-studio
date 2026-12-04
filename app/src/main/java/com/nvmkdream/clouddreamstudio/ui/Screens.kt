@@ -103,6 +103,8 @@ import kotlin.math.roundToInt
 
 private val MOTION_PRESETS = listOf(
     "Gentle Smile & Breeze" to "natural gentle smile, soft breeze blowing hair and saree pallu, subtle eye blink, smooth realistic camera",
+    "Saree Fold Walk" to "natural slow walking stride in saree with authentic waist tuck folds swaying naturally, preserve natural tucked fabric folds",
+    "Tucked Saree / Nighty Motion" to "gentle breathing and posture shift while keeping knee-level tucked saree or nighty waist pleats intact, realistic heavy cloth physics",
     "Slow Cinematic Turn" to "slow graceful head turn toward camera, natural breathing, shallow depth of field",
     "Soft Camera Push" to "smooth slow dolly in camera, subtle natural movement, realistic skin lighting"
 )
