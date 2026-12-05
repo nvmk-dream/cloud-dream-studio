@@ -20,6 +20,10 @@ import com.nvmkdream.clouddreamstudio.data.SettingsStore
 import com.nvmkdream.clouddreamstudio.data.TelemetryException
 import com.nvmkdream.clouddreamstudio.util.MediaSaver
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +48,11 @@ data class StudioUiState(
     val seedInput: String = "",
     val denoise: Float = 0.60f,
     val img2ImgSourcePath: String? = null,
+    val bridgeCharacterName: String? = null,
+    val faceSamplePath: String? = null,
+    val dressSamplePath: String? = null,
+    val loadingFaceSample: Boolean = false,
+    val loadingDressSample: Boolean = false,
     val isGeneratingPhoto: Boolean = false,
     val photoStatus: String = "",
     val latestPhotoPath: String? = null,
@@ -239,6 +248,150 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val file = MediaSaver.copyUriToCacheFile(getApplication(), uri, "img2img_${System.currentTimeMillis()}.jpg")
         if (file != null) {
             _ui.update { it.copy(img2ImgSourcePath = file.absolutePath, photoMode = PhotoMode.PHOTO_TO_PHOTO) }
+        }
+    }
+
+    fun setFaceSampleUri(uri: Uri) {
+        val file = MediaSaver.copyUriToCacheFile(getApplication(), uri, "face_sample_${System.currentTimeMillis()}.jpg")
+        if (file != null) {
+            _ui.update { it.copy(faceSamplePath = file.absolutePath, loadingFaceSample = false) }
+        }
+    }
+
+    fun clearFaceSample() {
+        _ui.update { it.copy(faceSamplePath = null, loadingFaceSample = false) }
+    }
+
+    fun setDressSampleUri(uri: Uri) {
+        val file = MediaSaver.copyUriToCacheFile(getApplication(), uri, "dress_sample_${System.currentTimeMillis()}.jpg")
+        if (file != null) {
+            _ui.update { it.copy(dressSamplePath = file.absolutePath, loadingDressSample = false) }
+        }
+    }
+
+    fun clearDressSample() {
+        _ui.update { it.copy(dressSamplePath = null, loadingDressSample = false) }
+    }
+
+    fun useDressSampleAsImg2Img() {
+        val path = _ui.value.dressSamplePath ?: return
+        _ui.update {
+            it.copy(
+                activeTab = StudioTab.PHOTO,
+                photoMode = PhotoMode.PHOTO_TO_PHOTO,
+                hfPhotoModel = HfPhotoModel.FLUX_KONTEXT_EDIT,
+                steps = HfPhotoModel.FLUX_KONTEXT_EDIT.defaultSteps,
+                img2ImgSourcePath = path,
+                toastMessage = "Dress sample set as Photo-to-Photo reference"
+            )
+        }
+    }
+
+    fun useFaceSampleAsImg2Img() {
+        val path = _ui.value.faceSamplePath ?: return
+        _ui.update {
+            it.copy(
+                activeTab = StudioTab.PHOTO,
+                photoMode = PhotoMode.PHOTO_TO_PHOTO,
+                hfPhotoModel = HfPhotoModel.FLUX_KONTEXT_EDIT,
+                steps = HfPhotoModel.FLUX_KONTEXT_EDIT.defaultSteps,
+                img2ImgSourcePath = path,
+                toastMessage = "Face sample set as Photo-to-Photo reference"
+            )
+        }
+    }
+
+    fun applyBridgeExtras(
+        prompt: String?,
+        faceUrl: String?,
+        dressUrl: String?,
+        characterName: String?
+    ) {
+        val cleanPrompt = prompt?.trim().orEmpty()
+        val cleanChar = characterName?.trim()?.ifEmpty { null }
+        if (cleanPrompt.isNotEmpty()) {
+            store.savedPrompt = cleanPrompt
+        }
+        _ui.update {
+            it.copy(
+                activeTab = StudioTab.PHOTO,
+                prompt = if (cleanPrompt.isNotEmpty()) cleanPrompt else it.prompt,
+                bridgeCharacterName = cleanChar ?: it.bridgeCharacterName,
+                loadingFaceSample = !faceUrl.isNullOrBlank(),
+                loadingDressSample = !dressUrl.isNullOrBlank(),
+                toastMessage = when {
+                    cleanChar != null && cleanPrompt.isNotEmpty() -> "$cleanChar prompt & samples loaded ✨"
+                    cleanPrompt.isNotEmpty() -> "Prompt loaded from My Dream Women ✨"
+                    else -> "Character samples loading..."
+                }
+            )
+        }
+        if (!faceUrl.isNullOrBlank()) {
+            viewModelScope.launch {
+                val file = resolveUrlOrUriToCache(faceUrl.trim(), "bridge_face_${System.currentTimeMillis()}.jpg")
+                _ui.update {
+                    it.copy(
+                        faceSamplePath = file?.absolutePath ?: it.faceSamplePath,
+                        loadingFaceSample = false
+                    )
+                }
+            }
+        }
+        if (!dressUrl.isNullOrBlank()) {
+            viewModelScope.launch {
+                val file = resolveUrlOrUriToCache(dressUrl.trim(), "bridge_dress_${System.currentTimeMillis()}.jpg")
+                _ui.update {
+                    it.copy(
+                        dressSamplePath = file?.absolutePath ?: it.dressSamplePath,
+                        img2ImgSourcePath = file?.absolutePath ?: it.img2ImgSourcePath,
+                        loadingDressSample = false
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveUrlOrUriToCache(raw: String, filename: String): File? = withContext(Dispatchers.IO) {
+        try {
+            when {
+                raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) -> {
+                    val conn = (URL(raw).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15000
+                        readTimeout = 25000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "CloudDreamStudio/1.0")
+                    }
+                    try {
+                        if (conn.responseCode !in 200..299) return@withContext null
+                        val outFile = File(getApplication<Application>().cacheDir, filename)
+                        conn.inputStream.use { input ->
+                            outFile.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        if (outFile.exists() && outFile.length() > 0L) outFile else null
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+                raw.startsWith("file://", ignoreCase = true) -> {
+                    val src = File(Uri.parse(raw).path ?: return@withContext null)
+                    if (!src.exists()) return@withContext null
+                    val outFile = File(getApplication<Application>().cacheDir, filename)
+                    src.copyTo(outFile, overwrite = true)
+                    outFile
+                }
+                raw.startsWith("/") -> {
+                    val src = File(raw)
+                    if (!src.exists()) return@withContext null
+                    val outFile = File(getApplication<Application>().cacheDir, filename)
+                    src.copyTo(outFile, overwrite = true)
+                    outFile
+                }
+                else -> {
+                    MediaSaver.copyUriToCacheFile(getApplication(), Uri.parse(raw), filename)
+                }
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

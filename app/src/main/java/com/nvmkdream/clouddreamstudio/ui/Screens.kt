@@ -31,7 +31,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -117,6 +119,12 @@ fun PhotoStudioScreen(
 ) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(vm::setImg2ImgUri)
+    }
+    val faceSamplePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(vm::setFaceSampleUri)
+    }
+    val dressSamplePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(vm::setDressSampleUri)
     }
     var zoomPath by remember { mutableStateOf<String?>(null) }
 
@@ -234,6 +242,70 @@ fun PhotoStudioScreen(
                 Column {
                     Text("Denoise Strength: ${"%.2f".format(state.denoise)}", style = MaterialTheme.typography.labelMedium)
                     Slider(value = state.denoise, onValueChange = vm::setDenoise, valueRange = 0.2f..0.95f)
+                }
+            }
+        }
+
+        // Dual Sample Reference Card (Face Sample + Dress Sample)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+            border = BorderStroke(1.dp, VioletAccent.copy(alpha = 0.40f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (!state.bridgeCharacterName.isNullOrBlank())
+                            "Sample Images • ${state.bridgeCharacterName}"
+                        else
+                            "Sample Images (Face & Dress)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Optional",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SampleSlotCard(
+                        title = "😊 Face Sample",
+                        subtitle = "Character Face",
+                        imagePath = state.faceSamplePath,
+                        isLoading = state.loadingFaceSample,
+                        isActiveRef = state.photoMode == PhotoMode.PHOTO_TO_PHOTO && state.faceSamplePath != null && state.img2ImgSourcePath == state.faceSamplePath,
+                        onPick = {
+                            faceSamplePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onClear = vm::clearFaceSample,
+                        onUseAsRef = vm::useFaceSampleAsImg2Img,
+                        onZoom = { state.faceSamplePath?.let { zoomPath = it } },
+                        modifier = Modifier.weight(1f).testTag("pick_face_sample")
+                    )
+                    SampleSlotCard(
+                        title = "👗 Dress Sample",
+                        subtitle = "Outfit / Style",
+                        imagePath = state.dressSamplePath,
+                        isLoading = state.loadingDressSample,
+                        isActiveRef = state.photoMode == PhotoMode.PHOTO_TO_PHOTO && state.dressSamplePath != null && state.img2ImgSourcePath == state.dressSamplePath,
+                        onPick = {
+                            dressSamplePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onClear = vm::clearDressSample,
+                        onUseAsRef = vm::useDressSampleAsImg2Img,
+                        onZoom = { state.dressSamplePath?.let { zoomPath = it } },
+                        modifier = Modifier.weight(1f).testTag("pick_dress_sample")
+                    )
                 }
             }
         }
@@ -964,6 +1036,105 @@ private fun FullscreenImageDialog(path: String, onDismiss: () -> Unit) {
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().padding(12.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun SampleSlotCard(
+    title: String,
+    subtitle: String,
+    imagePath: String?,
+    isLoading: Boolean,
+    isActiveRef: Boolean,
+    onPick: () -> Unit,
+    onClear: () -> Unit,
+    onUseAsRef: () -> Unit,
+    onZoom: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1629).copy(alpha = 0.85f)),
+        border = BorderStroke(
+            width = if (isActiveRef) 1.5.dp else 1.dp,
+            color = if (isActiveRef) CyanAccent else GlassCardBorder
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    ) {
+        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                if (imagePath != null) {
+                    IconButton(onClick = onClear, modifier = Modifier.size(22.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear $title", tint = Color(0xFFCBD5E1), modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF162038))
+                    .clickable { if (imagePath != null) onZoom() else onPick() },
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isLoading -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp, color = CyanAccent)
+                    imagePath != null -> AsyncImage(
+                        model = File(imagePath),
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Icon(
+                            if (title.contains("Face")) Icons.Default.Person else Icons.Default.Image,
+                            contentDescription = "Add $title",
+                            tint = CyanAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+            if (imagePath != null) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = onPick,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1f).height(28.dp)
+                    ) {
+                        Text("Change", style = MaterialTheme.typography.labelSmall, color = Color(0xFFCBD5E1), maxLines = 1)
+                    }
+                    TextButton(
+                        onClick = onUseAsRef,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1f).height(28.dp)
+                    ) {
+                        Text(
+                            if (isActiveRef) "Ref ✓" else "Use Ref",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = CyanAccent,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else {
+                TextButton(
+                    onClick = onPick,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.fillMaxWidth().height(28.dp)
+                ) {
+                    Text("+ Pick Photo", style = MaterialTheme.typography.labelSmall, color = CyanAccent, maxLines = 1)
+                }
+            }
         }
     }
 }

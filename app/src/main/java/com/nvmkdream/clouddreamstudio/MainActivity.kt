@@ -149,9 +149,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleConnectIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme == "clouddream" && data.host == "connect") {
+        if (intent == null) return
+        val data = intent.data
+        if (data != null && data.scheme == "clouddream" && data.host == "connect") {
             data.getQueryParameter("url")?.let { vm.handleDeepLinkUrl(it) }
+        }
+        val prompt = intent.getStringExtra("cloud_dream_prompt")?.trim()
+        val faceUrl = (intent.getStringExtra("cloud_dream_face_url")
+            ?: intent.getStringExtra("cloud_dream_source_url"))?.trim()
+        val dressUrl = (intent.getStringExtra("cloud_dream_dress_url")
+            ?: intent.getStringExtra("cloud_dream_sample_url"))?.trim()
+        val characterName = intent.getStringExtra("cloud_dream_character_name")?.trim()
+        if (!prompt.isNullOrEmpty() || !faceUrl.isNullOrEmpty() || !dressUrl.isNullOrEmpty()) {
+            vm.applyBridgeExtras(prompt, faceUrl, dressUrl, characterName)
         }
     }
 }
