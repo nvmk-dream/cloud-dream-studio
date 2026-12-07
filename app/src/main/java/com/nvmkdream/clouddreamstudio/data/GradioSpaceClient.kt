@@ -107,6 +107,24 @@ class GradioSpaceClient {
             }
             Result.success(GenerationOutput(file = saved, telemetryLog = log))
         } catch (t: Throwable) {
+            // Auto-fallback: if Z-Image Turbo Space rejects with null/busy error, try FLUX.1 Krea Dev automatically
+            if (model == HfPhotoModel.Z_IMAGE_TURBO) {
+                val msgLow = t.message.orEmpty().lowercase()
+                if ("busy" in msgLow || "null" in msgLow || "quota" in msgLow || "space error" in msgLow) {
+                    onStatus("Z-Image Turbo busy — auto-switching to FLUX.1 Krea Dev...")
+                    val fallback = generatePhoto(
+                        model = HfPhotoModel.FLUX_KREA_DEV,
+                        prompt = prompt,
+                        aspect = aspect,
+                        steps = steps.coerceAtLeast(16),
+                        seed = seed,
+                        hfToken = hfToken,
+                        outFile = outFile,
+                        onStatus = onStatus
+                    )
+                    if (fallback.isSuccess) return@withContext fallback
+                }
+            }
             val elapsed = System.currentTimeMillis() - startedMs
             val errLog = buildString {
                 appendLine("[HF ZEROGPU • ERROR]")
@@ -413,13 +431,16 @@ class GradioSpaceClient {
     }
 
     private fun friendlyZeroGpuError(raw: String): String {
-        val lower = raw.lowercase()
+        val trimmed = raw.trim()
+        val lower = trimmed.lowercase()
         return when {
+            trimmed.isEmpty() || lower == "null" || lower == "{}" ->
+                "Space busy / ZeroGPU quota limit (error hidden by HF Space). வேறு model (FLUX.1) அல்லது Kaggle/Colab ComfyUI try பண்ணுங்க."
             "quota" in lower || "exceeded" in lower || ("gpu" in lower && "limit" in lower) ->
                 "Free ZeroGPU daily quota முடிந்தது! Settings-ல் Kaggle/Colab ComfyUI URL அல்லது நாளை retry பண்ணுங்க."
             "nsfw" in lower || "safety" in lower || "moderation" in lower ->
                 "Public Space filter தடுத்தது — Settings-ல் Free Kaggle/Colab ComfyUI URL mode use பண்ணினால் 100% uncensored வரும்."
-            else -> "Cloud Space Error: ${raw.take(200)}"
+            else -> "Cloud Space Error: ${trimmed.take(200)}"
         }
     }
 
