@@ -127,6 +127,7 @@ fun PhotoStudioScreen(
         uri?.let(vm::setDressSampleUri)
     }
     var zoomPath by remember { mutableStateOf<String?>(null) }
+    var cloudPickerTarget by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -217,23 +218,57 @@ fun PhotoStudioScreen(
                     }
                     .testTag("pick_img2img_photo")
             ) {
-                if (state.img2ImgSourcePath != null) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AsyncImage(
-                            model = File(state.img2ImgSourcePath),
-                            contentDescription = "Source photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text("Reference Photo Selected", fontWeight = FontWeight.SemiBold)
-                            Text("Tap to change photo", style = MaterialTheme.typography.labelMedium, color = CyanAccent)
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when {
+                        state.loadingImg2Img -> {
+                            Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = CyanAccent)
+                                Text("Loading reference photo from Cloudinary...", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        state.img2ImgSourcePath != null -> {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                AsyncImage(
+                                    model = File(state.img2ImgSourcePath),
+                                    contentDescription = "Source photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text("Reference Photo Selected", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Text("Gallery அல்லது Cloud-லிருந்து மாற்றலாம்", style = MaterialTheme.typography.labelSmall, color = CyanAccent)
+                                }
+                            }
+                        }
+                        else -> {
+                            Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Default.Image, contentDescription = "Pick photo", tint = CyanAccent)
+                                Text("Pick a reference photo (Gallery or Cloudinary)", color = Color.White)
+                            }
                         }
                     }
-                } else {
-                    Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(Icons.Default.Image, contentDescription = "Pick photo", tint = CyanAccent)
-                        Text("Tap to pick a reference photo from Gallery")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).height(36.dp)
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp), tint = CyanAccent)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Gallery", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        }
+                        OutlinedButton(
+                            onClick = { cloudPickerTarget = "img2img" },
+                            border = BorderStroke(1.dp, VioletAccent.copy(alpha = 0.75f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).height(36.dp).testTag("pick_img2img_cloud")
+                        ) {
+                            Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp), tint = VioletAccent)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cloud", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        }
                     }
                 }
             }
@@ -287,6 +322,7 @@ fun PhotoStudioScreen(
                         onPick = {
                             faceSamplePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
+                        onPickCloud = { cloudPickerTarget = "face" },
                         onClear = vm::clearFaceSample,
                         onUseAsRef = vm::useFaceSampleAsImg2Img,
                         onZoom = { state.faceSamplePath?.let { zoomPath = it } },
@@ -301,6 +337,7 @@ fun PhotoStudioScreen(
                         onPick = {
                             dressSamplePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
+                        onPickCloud = { cloudPickerTarget = "dress" },
                         onClear = vm::clearDressSample,
                         onUseAsRef = vm::useDressSampleAsImg2Img,
                         onZoom = { state.dressSamplePath?.let { zoomPath = it } },
@@ -308,6 +345,25 @@ fun PhotoStudioScreen(
                     )
                 }
             }
+        }
+
+        cloudPickerTarget?.let { target ->
+            CloudinaryPickerDialog(
+                title = when (target) {
+                    "face" -> "😊 Pick Face Sample (Cloud)"
+                    "dress" -> "👗 Pick Dress Sample (Cloud)"
+                    else -> "🖼️ Pick Reference Photo (Cloud)"
+                },
+                onDismiss = { cloudPickerTarget = null },
+                onSelectUrl = { url ->
+                    when (target) {
+                        "face" -> vm.setFaceSampleUrl(url)
+                        "dress" -> vm.setDressSampleUrl(url)
+                        else -> vm.setImg2ImgUrl(url)
+                    }
+                    cloudPickerTarget = null
+                }
+            )
         }
 
         PromptSectionCard(state = state, vm = vm)
@@ -1048,6 +1104,7 @@ private fun SampleSlotCard(
     isLoading: Boolean,
     isActiveRef: Boolean,
     onPick: () -> Unit,
+    onPickCloud: () -> Unit,
     onClear: () -> Unit,
     onUseAsRef: () -> Unit,
     onZoom: () -> Unit,
@@ -1103,36 +1160,35 @@ private fun SampleSlotCard(
                     }
                 }
             }
-            if (imagePath != null) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = onPick,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        modifier = Modifier.weight(1f).height(28.dp)
-                    ) {
-                        Text("Change", style = MaterialTheme.typography.labelSmall, color = Color(0xFFCBD5E1), maxLines = 1)
-                    }
-                    TextButton(
-                        onClick = onUseAsRef,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        modifier = Modifier.weight(1f).height(28.dp)
-                    ) {
-                        Text(
-                            if (isActiveRef) "Ref ✓" else "Use Ref",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = CyanAccent,
-                            maxLines = 1
-                        )
-                    }
-                }
-            } else {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(
                     onClick = onPick,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.fillMaxWidth().height(28.dp)
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(1f).height(28.dp)
                 ) {
-                    Text("+ Pick Photo", style = MaterialTheme.typography.labelSmall, color = CyanAccent, maxLines = 1)
+                    Text("📸 Gallery", style = MaterialTheme.typography.labelSmall, color = CyanAccent, maxLines = 1)
+                }
+                TextButton(
+                    onClick = onPickCloud,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(1f).height(28.dp)
+                ) {
+                    Text("☁️ Cloud", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFFD8B4FE), maxLines = 1)
+                }
+            }
+            if (imagePath != null) {
+                TextButton(
+                    onClick = onUseAsRef,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.fillMaxWidth().height(24.dp)
+                ) {
+                    Text(
+                        if (isActiveRef) "Active Ref ✓" else "Use as Img2Img Ref",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isActiveRef) Color(0xFF34D399) else Color(0xFFCBD5E1),
+                        maxLines = 1
+                    )
                 }
             }
         }

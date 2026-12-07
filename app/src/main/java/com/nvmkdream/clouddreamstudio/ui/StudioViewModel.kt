@@ -53,6 +53,7 @@ data class StudioUiState(
     val dressSamplePath: String? = null,
     val loadingFaceSample: Boolean = false,
     val loadingDressSample: Boolean = false,
+    val loadingImg2Img: Boolean = false,
     val isGeneratingPhoto: Boolean = false,
     val photoStatus: String = "",
     val latestPhotoPath: String? = null,
@@ -271,6 +272,54 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearDressSample() {
         _ui.update { it.copy(dressSamplePath = null, loadingDressSample = false) }
+    }
+
+    fun setFaceSampleUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        _ui.update { it.copy(loadingFaceSample = true) }
+        viewModelScope.launch {
+            val file = resolveUrlOrUriToCache(clean, "cloud_face_${System.currentTimeMillis()}.jpg")
+            _ui.update {
+                if (file != null) {
+                    it.copy(faceSamplePath = file.absolutePath, loadingFaceSample = false, toastMessage = "Face sample loaded from Cloud ✓")
+                } else {
+                    it.copy(loadingFaceSample = false, toastMessage = "Could not download Face sample from Cloud")
+                }
+            }
+        }
+    }
+
+    fun setDressSampleUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        _ui.update { it.copy(loadingDressSample = true) }
+        viewModelScope.launch {
+            val file = resolveUrlOrUriToCache(clean, "cloud_dress_${System.currentTimeMillis()}.jpg")
+            _ui.update {
+                if (file != null) {
+                    it.copy(dressSamplePath = file.absolutePath, loadingDressSample = false, toastMessage = "Dress sample loaded from Cloud ✓")
+                } else {
+                    it.copy(loadingDressSample = false, toastMessage = "Could not download Dress sample from Cloud")
+                }
+            }
+        }
+    }
+
+    fun setImg2ImgUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        _ui.update { it.copy(loadingImg2Img = true, photoMode = PhotoMode.PHOTO_TO_PHOTO) }
+        viewModelScope.launch {
+            val file = resolveUrlOrUriToCache(clean, "cloud_img2img_${System.currentTimeMillis()}.jpg")
+            _ui.update {
+                if (file != null) {
+                    it.copy(img2ImgSourcePath = file.absolutePath, loadingImg2Img = false, photoMode = PhotoMode.PHOTO_TO_PHOTO, toastMessage = "Reference photo loaded from Cloud ✓")
+                } else {
+                    it.copy(loadingImg2Img = false, toastMessage = "Could not download reference photo from Cloud")
+                }
+            }
+        }
     }
 
     fun useDressSampleAsImg2Img() {
