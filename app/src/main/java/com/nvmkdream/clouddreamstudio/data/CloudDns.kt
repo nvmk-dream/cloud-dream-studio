@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 
 object CloudDns : Dns {
     private data class CachedEntry(val ips: List<InetAddress>, val source: String, val expiresAt: Long)
+    private data class DohResult(val ips: List<InetAddress> = emptyList(), val nxdomain: Boolean = false)
 
     private val cache = ConcurrentHashMap<String, CachedEntry>()
     private val hostSource = ConcurrentHashMap<String, String>()
@@ -23,6 +24,13 @@ object CloudDns : Dns {
         .build()
 
     fun describeHost(host: String): String = hostSource[host.lowercase()] ?: "System DNS"
+
+    private fun isEphemeralTunnel(host: String): Boolean =
+        host.endsWith(".trycloudflare.com") ||
+            host.endsWith(".lhr.life") ||
+            host.endsWith(".gradio.live") ||
+            host.endsWith(".ngrok-free.app") ||
+            host.endsWith(".ngrok.io")
 
     override fun lookup(hostname: String): List<InetAddress> {
         val key = hostname.lowercase()
@@ -43,10 +51,10 @@ object CloudDns : Dns {
             acceptJson = true,
             hostname = hostname
         )
-        if (doh1.isNotEmpty()) {
-            cache[key] = CachedEntry(doh1, "DoH 1.1.1.1", now + 180_000L)
+        if (doh1.ips.isNotEmpty()) {
+            cache[key] = CachedEntry(doh1.ips, "DoH 1.1.1.1", now + 180_000L)
             hostSource[key] = "DoH 1.1.1.1"
-            return doh1
+            return doh1.ips
         }
 
         val doh2 = queryDoh(
@@ -54,25 +62,42 @@ object CloudDns : Dns {
             acceptJson = false,
             hostname = hostname
         )
-        if (doh2.isNotEmpty()) {
-            cache[key] = CachedEntry(doh2, "DoH 8.8.8.8", now + 180_000L)
+        if (doh2.ips.isNotEmpty()) {
+            cache[key] = CachedEntry(doh2.ips, "DoH 8.8.8.8", now + 180_000L)
             hostSource[key] = "DoH 8.8.8.8"
-            return doh2
+            return doh2.ips
         }
 
-        throw UnknownHostException("Unable to resolve host \"$hostname\" (System DNS & DoH failed)")
+        if (doh1.nxdomain || doh2.nxdomain) {
+            if (isEphemeralTunnel(key)) {
+                throw UnknownHostException(
+                    "Tunnel expired / stopped (\"$hostname\"). Kaggle அல்லது Colab start செய்து புதிய URL போடுங்க."
+                )
+            }
+            throw UnknownHostException(
+                "Host \"$hostname\" does not exist (NXDOMAIN). URL சரியா இருக்கானு check பண்ணுங்க."
+            )
+        }
+
+        throw UnknownHostException(
+            "Unable to resolve host \"$hostname\" (System DNS & DoH failed — check internet)"
+        )
     }
 
-    private fun queryDoh(url: String, acceptJson: Boolean, hostname: String): List<InetAddress> {
+    private fun queryDoh(url: String, acceptJson: Boolean, hostname: String): DohResult {
         return runCatching {
             val req = Request.Builder().url(url).apply {
                 if (acceptJson) header("Accept", "application/dns-json")
             }.get().build()
             dohClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return emptyList()
+                if (!res.isSuccessful) return DohResult()
                 val json = JSONObject(res.body?.string().orEmpty())
-                val ans = json.optJSONArray("Answer") ?: return emptyList()
-                buildList {
+                val status = json.optInt("Status", -1)
+                val ans = json.optJSONArray("Answer")
+                if (ans == null) {
+                    return DohResult(nxdomain = status == 3)
+                }
+                val ips = buildList {
                     for (i in 0 until ans.length()) {
                         val rec = ans.optJSONObject(i) ?: continue
                         if (rec.optInt("type") == 1) {
@@ -84,7 +109,8 @@ object CloudDns : Dns {
                         }
                     }
                 }
+                DohResult(ips = ips, nxdomain = ips.isEmpty() && status == 3)
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(DohResult())
     }
 }

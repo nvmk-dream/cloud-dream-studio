@@ -137,7 +137,7 @@ fun PhotoStudioScreen(
     ) {
         // Engine Banner
         Card(
-            colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+            colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White),
             border = BorderStroke(1.dp, VioletAccent.copy(alpha = 0.45f)),
             shape = RoundedCornerShape(18.dp)
         ) {
@@ -207,7 +207,7 @@ fun PhotoStudioScreen(
         // Source Photo Picker for Img2Img
         if (state.photoMode == PhotoMode.PHOTO_TO_PHOTO) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White),
                 border = BorderStroke(1.dp, GlassCardBorder),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
@@ -248,7 +248,7 @@ fun PhotoStudioScreen(
 
         // Dual Sample Reference Card (Face Sample + Dress Sample)
         Card(
-            colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+            colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White),
             border = BorderStroke(1.dp, VioletAccent.copy(alpha = 0.40f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
@@ -373,7 +373,7 @@ fun PhotoStudioScreen(
         // Result Card
         state.latestPhotoPath?.takeIf { File(it).exists() }?.let { path ->
             Card(
-                colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White),
                 border = BorderStroke(1.dp, GlassCardBorder),
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -467,7 +467,7 @@ fun VideoStudioScreen(
 
         // Source Photo Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+            colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White),
             border = BorderStroke(1.dp, GlassCardBorder),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
@@ -545,7 +545,7 @@ fun VideoStudioScreen(
         }
 
         state.latestVideoPath?.takeIf { File(it).exists() }?.let { vPath ->
-            Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     VideoPlayerBox(filePath = vPath)
                     Button(
@@ -600,7 +600,7 @@ fun GalleryHistoryScreen(
         itemsIndexed(state.history, key = { _, it -> it.id }) { idx, item ->
             val resultNum = state.history.size - idx
             Card(
-                colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.clickable { selectedEntry = resultNum to item }
             ) {
@@ -729,7 +729,7 @@ fun CloudSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. HuggingFace Token Card
-        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("1. HuggingFace Token (Free ZeroGPU A10G)", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -768,7 +768,7 @@ fun CloudSettingsScreen(
         }
 
         // 2. Free Kaggle / Colab ComfyUI URL Card
-        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("2. Kaggle / Colab ComfyUI URL (Unlimited & 100% Uncensored)", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -827,7 +827,7 @@ fun CloudSettingsScreen(
 
         // 3. 1-Tap Auto-Start Kaggle GPU Card (No Chrome Needed)
         var showKaggleToken by remember { mutableStateOf(false) }
-        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White), border = BorderStroke(1.dp, GlassCardBorder), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("3. 1-Tap Auto-Start Kaggle GPU (30 hrs/week Free)", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -975,7 +975,7 @@ private fun TelemetryLogCard(
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+        colors = CardDefaults.cardColors(containerColor = ObsidianCard, contentColor = Color.White),
         border = BorderStroke(1.dp, borderColor),
         shape = RoundedCornerShape(16.dp),
         modifier = modifier.fillMaxWidth().testTag("telemetry_log_card")
