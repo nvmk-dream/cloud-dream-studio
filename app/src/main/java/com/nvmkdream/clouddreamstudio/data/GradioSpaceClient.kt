@@ -112,7 +112,7 @@ class GradioSpaceClient {
                 val msgLow = t.message.orEmpty().lowercase()
                 if ("busy" in msgLow || "null" in msgLow || "quota" in msgLow || "space error" in msgLow) {
                     onStatus("Z-Image Turbo busy — auto-switching to FLUX.1 Krea Dev...")
-                    val fallback = generatePhoto(
+                    val fallback = generateTextToPhoto(
                         model = HfPhotoModel.FLUX_KREA_DEV,
                         prompt = prompt,
                         aspect = aspect,
